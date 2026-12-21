@@ -162,6 +162,11 @@ pub struct Frame {
     pub level_db: f32,
 }
 
+/// A peak is held this long and then let go over that long, so that a wave is read at its crests
+/// and not at each of its crossings of zero.
+const PEAK_HOLD_MS: f64 = 3.0;
+const PEAK_FALL_MS: f64 = 2.0;
+
 /// The controls as the detector uses them, at the rate it is run at: the sample rate for the
 /// sound, a few thousand steps per second for the display, which works out the same gain from a
 /// trace of the input.
@@ -177,6 +182,8 @@ pub struct Law {
     slow_release: f64,
     rms: f64,
     hold: u32,
+    peak_hold: u32,
+    peak_fall: f64,
     threshold_db: f64,
     knee_db: f64,
     range_db: f64,
@@ -205,6 +212,8 @@ impl Law {
             slow_release: glide(settings.release_ms * 6.0, rate),
             rms: glide(RMS_MS, rate),
             hold: (settings.hold_ms.max(0.0) * 0.001 * rate) as u32,
+            peak_hold: (PEAK_HOLD_MS * 0.001 * rate).round() as u32,
+            peak_fall: glide(PEAK_FALL_MS, rate),
             threshold_db: settings.threshold_db,
             knee_db: settings.knee_db,
             range_db: settings.range_db,
@@ -213,33 +222,89 @@ impl Law {
     }
 }
 
+/// The crest of a wave: up at once, held, then let go.
+#[derive(Clone, Copy, Debug, Default)]
+struct Crest {
+    value: f64,
+    hold: u32,
+}
+
+impl Crest {
+    fn step(&mut self, law: &Law, peak: f64) -> f64 {
+        if peak >= self.value {
+            self.value = peak;
+            self.hold = law.peak_hold;
+        } else if self.hold > 0 {
+            self.hold -= 1;
+        } else {
+            self.value = peak + (self.value - peak) * law.peak_fall;
+            if self.value < 1e-9 {
+                self.value = 0.0;
+            }
+        }
+        self.value
+    }
+}
+
+fn decibels(amplitude: f64) -> f64 {
+    (20.0 * amplitude.max(1e-12).log10()).max(FLOOR_DB)
+}
+
+/// What the detector is given for one step: the highest level during it and its mean square (for
+/// a single sample, the square of the peak).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Heard {
+    pub peak: f64,
+    pub square: f64,
+}
+
+impl Heard {
+    pub fn sample(peak: f64) -> Self {
+        Self {
+            peak,
+            square: peak * peak,
+        }
+    }
+}
+
 /// The part of the compressor that decides the gain: level, curve, attack, hold and release.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Detector {
     mean_square: f64,
+    crest: Crest,
+    /// The same for the input as it is, lows and all: what the lift goes by.
+    whole_mean_square: f64,
+    whole_crest: Crest,
     /// Gain in decibels: the one that follows the controls, and the slow one of [`Style::Velvet`].
     gain_db: f64,
     slow_db: f64,
     hold: u32,
+    lift_db: f64,
 }
 
 impl Detector {
-    /// One step: `peak` is the highest level heard during it and `square` its mean square (for a
-    /// single sample, the square of the peak). Returns the gain and the level read, in decibels.
-    pub fn step(&mut self, law: &Law, peak: f64, square: f64) -> (f64, f64) {
-        // The average level is always kept: the lift needs it, a wave goes through zero twice a
-        // cycle and is no valley for that.
-        self.mean_square = square + (self.mean_square - square) * law.rms + 1e-30;
-        let average_db = (10.0 * self.mean_square.log10() + RMS_TO_PEAK_DB).max(FLOOR_DB);
-        let level_db = if law.average {
-            average_db
+    /// One step. `heard` is the input as the detector hears it (the lows left out if asked) and
+    /// `whole` the input as it is. Returns the gain and the input level read, in decibels.
+    pub fn step(&mut self, law: &Law, heard: Heard, whole: Heard) -> (f64, f64) {
+        // Listening to its own output, the detector hears the input at the gain it has just set.
+        let fed_db = if law.feedback { self.gain_db } else { 0.0 };
+        self.mean_square = heard.square + (self.mean_square - heard.square) * law.rms + 1e-30;
+        let crest = self.crest.step(law, heard.peak);
+        let input_db = if law.average {
+            (10.0 * self.mean_square.log10() + RMS_TO_PEAK_DB).max(FLOOR_DB)
         } else {
-            (20.0 * peak.max(1e-12).log10()).max(FLOOR_DB)
+            decibels(crest)
         };
 
-        let down = curve(level_db, law.threshold_db, law.knee_db, law.slope, law.range_db);
-        let target = down + lift(average_db, law.threshold_db, law.knee_db, law.lift_db);
-        if target < self.gain_db {
+        let target = curve(
+            input_db + fed_db,
+            law.threshold_db,
+            law.knee_db,
+            law.slope,
+            law.range_db,
+        );
+        // At the target too: the hold starts when the level lets go, not once the gain has arrived.
+        if target <= self.gain_db {
             self.gain_db = target + (self.gain_db - target) * law.attack;
             self.hold = law.hold;
         } else if self.hold > 0 {
@@ -253,7 +318,7 @@ impl Detector {
         }
         let mut gain_db = self.gain_db;
         if law.velvet {
-            let half = down * 0.5;
+            let half = target * 0.5;
             let coefficient = if half < self.slow_db {
                 law.slow_attack
             } else {
@@ -265,20 +330,39 @@ impl Detector {
             }
             gain_db = gain_db.min(self.slow_db);
         }
-        (gain_db, level_db)
+        (gain_db + self.lift(law, whole), input_db)
+    }
+
+    /// The gain given to a valley. It goes by the average level of the input as it is: a wave goes
+    /// through zero twice a cycle and is no valley for that, and a bass kept out of the detector
+    /// is none either. It comes up as slowly as the gain comes back, but is taken away the moment a
+    /// peak arrives: a lifted peak never goes over the foot of the knee.
+    fn lift(&mut self, law: &Law, whole: Heard) -> f64 {
+        if law.lift_db <= 0.0 {
+            self.lift_db = 0.0;
+            return 0.0;
+        }
+        self.whole_mean_square = whole.square + (self.whole_mean_square - whole.square) * law.rms + 1e-30;
+        let crest_db = decibels(self.whole_crest.step(law, whole.peak));
+        let average_db = (10.0 * self.whole_mean_square.log10() + RMS_TO_PEAK_DB).max(FLOOR_DB);
+        let target = lift(average_db, law.threshold_db, law.knee_db, law.lift_db);
+        let coefficient = if target < self.lift_db { law.attack } else { law.release };
+        self.lift_db = target + (self.lift_db - target) * coefficient;
+        if (self.lift_db - target).abs() < 1e-7 {
+            self.lift_db = target;
+        }
+        let room = (law.threshold_db - law.knee_db / 2.0 - crest_db).max(0.0);
+        self.lift_db = self.lift_db.min(room);
+        self.lift_db
     }
 }
 
 pub struct Compressor {
     sample_rate: f64,
-    /// The detector filter of each channel, and a second pair that hears the input when the first
-    /// is busy with the output ([`Style::Vintage`]), for the display.
+    /// The detector filter of each channel.
     filters: [HighPass; 2],
-    input_filters: [HighPass; 2],
     filter_hz: f64,
     detector: Detector,
-    /// The last samples that came out, before make-up gain: what [`Style::Vintage`] listens to.
-    fed_back: [f64; 2],
     delay: [Vec<f32>; 2],
     write: usize,
     makeup: f64,
@@ -291,10 +375,8 @@ impl Compressor {
         Self {
             sample_rate,
             filters: [HighPass::default(); 2],
-            input_filters: [HighPass::default(); 2],
             filter_hz: 0.0,
             detector: Detector::default(),
-            fed_back: [0.0; 2],
             delay: [vec![0.0; length], vec![0.0; length]],
             write: 0,
             makeup: 1.0,
@@ -303,11 +385,10 @@ impl Compressor {
     }
 
     pub fn reset(&mut self) {
-        for filter in self.filters.iter_mut().chain(&mut self.input_filters) {
+        for filter in &mut self.filters {
             filter.z = [0.0; 2];
         }
         self.detector = Detector::default();
-        self.fed_back = [0.0; 2];
         for line in &mut self.delay {
             line.fill(0.0);
         }
@@ -337,7 +418,7 @@ impl Compressor {
 
         let filtered = settings.sidechain_hz > 20.5;
         if filtered && settings.sidechain_hz != self.filter_hz {
-            for filter in self.filters.iter_mut().chain(&mut self.input_filters) {
+            for filter in &mut self.filters {
                 filter.set(settings.sidechain_hz, rate);
             }
         }
@@ -365,27 +446,25 @@ impl Compressor {
                 input[1] = input[0];
             }
 
-            // The detector: the louder channel, the lows left out if asked.
-            let mut peak = 0.0f64;
-            let mut input_peak = 0.0f64;
+            // The detector: the louder channel, the lows left out if asked. The filter hears the
+            // input, never the output: the moves of the gain would come back through it as highs.
+            let (mut peak, mut whole_peak, mut whole_square) = (0.0f64, 0.0f64, 0.0f64);
             for track in 0..count {
                 let sample = input[track] as f64;
-                let heard = if law.feedback { self.fed_back[track] } else { sample };
                 let heard = if filtered {
-                    self.filters[track].process(heard)
+                    self.filters[track].process(sample)
                 } else {
-                    heard
+                    sample
                 };
                 peak = peak.max(heard.abs());
-                input_peak = input_peak.max(if !law.feedback {
-                    heard.abs()
-                } else if filtered {
-                    self.input_filters[track].process(sample).abs()
-                } else {
-                    sample.abs()
-                });
+                whole_peak = whole_peak.max(sample.abs());
+                whole_square += sample * sample / count as f64;
             }
-            let (gain_db, level_db) = self.detector.step(&law, peak, peak * peak);
+            let whole = Heard {
+                peak: whole_peak,
+                square: whole_square,
+            };
+            let (gain_db, level_db) = self.detector.step(&law, Heard::sample(peak), whole);
             let gain = 10f64.powf(gain_db / 20.0);
 
             self.makeup = makeup_target + (self.makeup - makeup_target) * smooth;
@@ -398,7 +477,7 @@ impl Compressor {
             let read = (self.write + size - delay) % size;
             let mut frame = Frame {
                 input,
-                heard: input_peak as f32,
+                heard: peak as f32,
                 reduction_db: gain_db as f32,
                 level_db: level_db as f32,
                 ..Frame::default()
@@ -407,7 +486,6 @@ impl Compressor {
                 self.delay[track][self.write] = input[track];
                 let dry = self.delay[track][read] as f64;
                 let pressed = dry * gain;
-                self.fed_back[track] = pressed;
                 frame.dry[track] = dry as f32;
                 frame.out[track] = if settings.delta {
                     (dry - pressed) as f32
@@ -799,6 +877,107 @@ mod tests {
             );
             assert!(output.iter().all(|sample| sample.is_finite()), "{style:?}");
             assert!(reduction.iter().all(|value| value.is_finite()));
+        }
+    }
+    /// Lowest and highest gain over the last part of a run.
+    fn gain_range(reduction: &[f32], from: f64) -> (f32, f32) {
+        reduction[(from * RATE) as usize..]
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(low, high), &gain| {
+                (low.min(gain), high.max(gain))
+            })
+    }
+
+    #[test]
+    fn vintage_stays_steady_behind_the_detector_filter() {
+        // A bass under the filter, the hardest ratio: the gain must not swing.
+        for (ratio, attack_ms, release_ms, sidechain_hz) in [(20.0, 1.0, 50.0, 200.0), (4.0, 10.0, 150.0, 500.0)] {
+            let settings = Settings {
+                style: Style::Vintage,
+                threshold_db: -30.0,
+                ratio,
+                attack_ms,
+                release_ms,
+                sidechain_hz,
+                ..Settings::default()
+            };
+            let (_, reduction) = run(&settings, &sine(-3.0, 60.0, 1.0));
+            let (low, high) = gain_range(&reduction, 0.5);
+            assert!(high - low < 1.5, "{ratio}:1 {attack_ms} ms: {low} to {high}");
+        }
+    }
+
+    #[test]
+    fn clean_reads_the_crests_of_a_wave_whatever_its_pitch() {
+        // 13.5 dB to take off: a high tone, a low one and a slow release must all get there.
+        for hz in [300.0, 3000.0, 9000.0] {
+            for (attack_ms, release_ms) in [(10.0, 150.0), (30.0, 90.0), (100.0, 50.0)] {
+                let settings = Settings {
+                    threshold_db: -24.0,
+                    ratio: 4.0,
+                    knee_db: 0.0,
+                    attack_ms,
+                    release_ms,
+                    ..Settings::default()
+                };
+                let (_, reduction) = run(&settings, &sine(-6.0, hz, 1.5));
+                let (low, high) = gain_range(&reduction, 1.0);
+                assert!(
+                    low > -13.6 && high < -13.2,
+                    "{hz} Hz {attack_ms}/{release_ms}: {low} to {high}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_lifted_valley_gives_way_to_a_peak_at_once() {
+        for style in [Style::Clean, Style::Velvet, Style::Vintage] {
+            for attack_ms in [10.0, 30.0, 100.0] {
+                let settings = Settings {
+                    style,
+                    threshold_db: -20.0,
+                    lift_db: 12.0,
+                    attack_ms,
+                    ..Settings::default()
+                };
+                let mut input = sine(-40.0, 440.0, 1.0);
+                input.extend(sine(-1.0, 440.0, 0.3));
+                let (output, _) = run(&settings, &input);
+                assert!(peak_db(&output) < -0.9, "{style:?} {attack_ms}: {}", peak_db(&output));
+            }
+        }
+    }
+
+    #[test]
+    fn a_bass_kept_out_of_the_detector_is_not_lifted() {
+        for style in [Style::Clean, Style::Velvet, Style::Vintage] {
+            let settings = Settings {
+                style,
+                threshold_db: -10.0,
+                lift_db: 12.0,
+                sidechain_hz: 300.0,
+                ..Settings::default()
+            };
+            let (output, _) = run(&settings, &sine(-3.0, 60.0, 1.0));
+            assert!(peak_db(&output) < -2.9, "{style:?}: {}", peak_db(&output));
+        }
+    }
+
+    #[test]
+    fn the_lift_is_the_same_in_every_style() {
+        // 12 dB under the foot of the knee: half of it comes back.
+        for style in [Style::Clean, Style::Velvet, Style::Vintage] {
+            let settings = Settings {
+                style,
+                threshold_db: -20.0,
+                knee_db: 0.0,
+                lift_db: 12.0,
+                ..Settings::default()
+            };
+            let (_, reduction) = run(&settings, &sine(-32.0, 440.0, 2.0));
+            let (low, high) = gain_range(&reduction, 1.5);
+            assert!(low > 5.8 && high < 6.2, "{style:?}: {low} to {high}");
         }
     }
 }

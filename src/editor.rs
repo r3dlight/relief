@@ -4,7 +4,7 @@
 use crate::compress::{self, Settings};
 use crate::goals::{Goal, GOALS};
 use crate::i18n::{Lang, Strings};
-use crate::scope::{Picture, Scope, Slice, Stats, Step, PER_SECOND, RUN_UP_SECONDS};
+use crate::scope::{Picture, Scope, Slice, Stats, Step, PER_SECOND, RUN_UP_SECONDS, SHOWN_SECONDS};
 use crate::{Meters, ReliefParams, StyleParam, SyncParam};
 use nih_plug::prelude::{Editor, Enum, EnumParam, Param, ParamSetter};
 use nih_plug_egui::create_egui_editor;
@@ -64,6 +64,8 @@ struct State {
     /// What the compressor makes of it with the controls as they are now: what the scope shows.
     picture: Picture,
     frozen: bool,
+    /// Whether the trace was read whole since the scope was frozen.
+    kept_whole: bool,
     stats: Option<Stats>,
     measured: f64,
     /// Deepest reduction lately and when, then the same for the peaks in and out (in decibels).
@@ -134,6 +136,7 @@ pub fn create(params: Arc<ReliefParams>, meters: Arc<Meters>, scope: Arc<Scope>)
             written: 0,
             picture: Picture::default(),
             frozen: false,
+            kept_whole: false,
             stats: None,
             measured: f64::MIN,
             reduction_hold: (0.0, 0.0),
@@ -152,14 +155,21 @@ pub fn create(params: Arc<ReliefParams>, meters: Arc<Meters>, scope: Arc<Scope>)
             let now = ctx.input(|input| input.time);
             state.text = Lang::from_setting(&state.params.language.read()).strings();
             let run_up = (RUN_UP_SECONDS * PER_SECOND) as usize;
+            let shown = (state.params.zoom.value().seconds() * PER_SECOND) as usize;
             if !state.frozen {
-                let shown = (state.params.zoom.value().seconds() * PER_SECOND) as usize;
                 state.written = state.scope.read(shown + run_up, &mut state.trace);
+                state.kept_whole = false;
+            } else if !state.kept_whole {
+                // Frozen: everything there is is kept, so that the zoom still has it to show.
+                let whole = ((SHOWN_SECONDS + RUN_UP_SECONDS) * PER_SECOND) as usize;
+                state.written = state.scope.read(whole, &mut state.trace);
+                state.kept_whole = true;
             }
+            let trace = &state.trace[state.trace.len().saturating_sub(shown + run_up)..];
             // The picture is worked out from the input and the controls as they are: turning one
             // redraws the whole wave at once, frozen or not.
             let settings = state.params.settings(state.meters.bpm.load(Ordering::Relaxed));
-            state.picture.update(&settings, &state.trace, state.written, run_up);
+            state.picture.update(&settings, trace, state.written, run_up);
             if now - state.measured >= STATS_EVERY {
                 state.measured = now;
                 state.stats = Stats::of(&state.picture.slices);
@@ -821,13 +831,22 @@ fn knob<P: Param>(
     let value = param.unmodulated_normalized_value();
     let fine = ui.input(|input| input.modifiers.shift);
 
+    // Where the drag is on the scale, kept apart from the value: a control that moves by steps
+    // would otherwise swallow a slow drag, each small move being rounded back to where it was.
+    let place = response.id.with("place");
     if response.drag_started() {
         setter.begin_set_parameter(param);
+        ui.data_mut(|data| data.insert_temp(place, value));
     }
     if response.dragged() {
         let delta = -response.drag_delta().y / if fine { 2_000.0 } else { 220.0 };
         if delta != 0.0 {
-            setter.set_parameter_normalized(param, (value + delta).clamp(0.0, 1.0));
+            let position = ui.data_mut(|data| {
+                let position = data.get_temp_mut_or(place, value);
+                *position = (*position + delta).clamp(0.0, 1.0);
+                *position
+            });
+            setter.set_parameter_normalized(param, position);
         }
     }
     if response.drag_stopped() {
@@ -841,9 +860,16 @@ fn knob<P: Param>(
     if response.hovered() && !response.dragged() {
         let notches = wheel_notches(ui);
         if notches != 0.0 {
-            let step = if fine { 0.001 } else { 0.01 };
+            // A hundredth of the travel per notch, or one step of the control where that is more.
+            let plain = param.preview_plain(value);
+            let mut travel = if fine { 0.001 } else { 0.01 };
+            let mut target = (value + notches.signum() * travel).clamp(0.0, 1.0);
+            while param.preview_plain(target) == plain && travel < 1.0 {
+                travel *= 1.5;
+                target = (value + notches.signum() * travel).clamp(0.0, 1.0);
+            }
             setter.begin_set_parameter(param);
-            setter.set_parameter_normalized(param, (value + notches * step).clamp(0.0, 1.0));
+            setter.set_parameter_normalized(param, target);
             setter.end_set_parameter(param);
         }
     }
@@ -1078,7 +1104,7 @@ fn controls(ui: &mut egui::Ui, setter: &ParamSetter, state: &mut State, full: Re
     meters(ui, state, meters_rect, now, dt);
 }
 
-/// A level for a meter: a tenth of a decibel, and no number for silence.
+/// A level for a meter: half a decibel, and no number for silence.
 fn level_text(db: f32) -> String {
     if db <= -99.0 {
         "—".to_owned()

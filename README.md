@@ -51,7 +51,8 @@ wave stays in place and you set the controls on a fixed passage.
 
 ### Three styles
 
-- **Clean**: reads the peaks of the input and does exactly what the controls say.
+- **Clean**: reads the peaks of the input and does exactly what the controls say. Each crest of the
+  wave is held for 3 ms, so that a steady tone gets a steady gain.
 - **Velvet**: reads the average level; after a long or deep reduction, part of it is given back
   slowly, so the level does not pump.
 - **Vintage**: listens to its own output, as old compressors did; the attack is rounder.
@@ -93,8 +94,9 @@ Known limits:
 - Changing the look-ahead while playing can click.
 - Both channels always get the same gain; no mid/side mode, no external detector input.
 - The wave on screen is worked out from a trace of the sound at 4,000 points per second. It follows
-  the real processing to half a decibel on average; it can be a few decibels off for an instant, at
-  the start of a hit, with a very short attack or in the Vintage style with the detector filter. The
+  the real processing to about a tenth of a decibel on average (measured on bursts of a low tone, a
+  high tone and noise, in the three styles); it can be up to two decibels off for an instant, at
+  the start of a hit with a very short attack. The
   meters measure the sound as really processed.
 - A change of the detector filter only applies to the sound to come, not to the wave already on
   screen.

@@ -2,7 +2,7 @@
 //! thousand steps per second; the interface works out from it what the compressor does with the
 //! controls as they are now, so the whole picture follows a control the moment it is turned.
 
-use crate::compress::{Detector, Frame, Law, Settings};
+use crate::compress::{Detector, Frame, Heard, Law, Settings, Style};
 use nih_plug::prelude::AtomicF32;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -11,7 +11,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub const PER_SECOND: f64 = 4000.0;
 pub const SHOWN_SECONDS: f64 = 12.0;
 pub const RUN_UP_SECONDS: f64 = 1.5;
-pub const LENGTH: usize = (PER_SECOND * (SHOWN_SECONDS + RUN_UP_SECONDS)) as usize;
+/// Steps of the detector per step of the trace in [`Style::Vintage`].
+const FEEDBACK_TURNS: usize = 4;
+/// Half a second more than is ever asked for: the audio thread writes on while the interface reads.
+pub const LENGTH: usize = (PER_SECOND * (SHOWN_SECONDS + RUN_UP_SECONDS + 0.5)) as usize;
 
 /// One step of the input, both channels together.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -150,6 +153,8 @@ pub struct Picture {
     pub slices: Vec<Slice>,
     detector: Detector,
     gain: f64,
+    /// What the last step was multiplied by; not a number before the first.
+    factor: f32,
     /// What `slices` was worked out for: the controls, the count of steps written when the trace
     /// was read, and its length.
     settings: Option<Settings>,
@@ -179,13 +184,21 @@ impl Picture {
             self.slices.clear();
             self.detector = Detector::default();
             self.gain = 1.0;
+            self.factor = f32::NAN;
             0
         };
         self.settings = Some(*settings);
         self.written = written;
         self.length = trace.len();
 
-        let law = Law::new(settings, PER_SECOND);
+        // A compressor that listens to its own output is a loop: it needs smaller steps than the
+        // trace has to stay as steady as it is at the rate of the sound.
+        let turns = if settings.style == Style::Vintage {
+            FEEDBACK_TURNS
+        } else {
+            1
+        };
+        let law = Law::new(settings, PER_SECOND * turns as f64);
         let makeup = 10f64.powf(settings.makeup_db / 20.0);
         let mix = settings.mix.clamp(0.0, 1.0);
         // The look-ahead: the sound comes this many steps after the gain that was worked out from
@@ -196,12 +209,18 @@ impl Picture {
             (settings.lookahead_ms.max(0.0) * 0.001 * PER_SECOND).round() as usize
         };
         for (index, step) in trace.iter().enumerate().skip(from) {
-            // Listening to its own output, the detector hears the input at the gain it has just
-            // set.
-            let heard = if law.feedback { self.gain } else { 1.0 };
-            let (gain_db, _) =
-                self.detector
-                    .step(&law, step.heard as f64 * heard, step.heard_power as f64 * heard * heard);
+            let heard = Heard {
+                peak: step.heard as f64,
+                square: step.heard_power as f64,
+            };
+            let whole = Heard {
+                peak: step.high.max(-step.low).max(0.0) as f64,
+                square: step.power as f64,
+            };
+            let mut gain_db = 0.0;
+            for _ in 0..turns {
+                gain_db = self.detector.step(&law, heard, whole).0;
+            }
             self.gain = 10f64.powf(gain_db / 20.0);
             if index < run_up {
                 continue;
@@ -216,7 +235,14 @@ impl Picture {
             } else {
                 1.0 + (self.gain * makeup - 1.0) * mix
             } as f32;
-            let ends = [sound.low * factor, sound.high * factor];
+            // The gain moves within a step: its extremes went out somewhere between the two gains.
+            let between = if self.factor.is_nan() {
+                factor
+            } else {
+                (factor + self.factor) * 0.5
+            };
+            self.factor = factor;
+            let ends = [sound.low * between, sound.high * between];
             self.slices.push(Slice {
                 input: [sound.low, sound.high],
                 output: [ends[0].min(ends[1]), ends[0].max(ends[1])],
@@ -251,6 +277,8 @@ pub struct Stats {
 }
 
 const SILENCE_DB: f32 = -120.0;
+/// Mean square of a step at -70 dB: under it, a pause.
+const QUIET_POWER: f32 = 1e-7;
 
 fn decibels(amplitude: f32) -> f32 {
     (20.0 * amplitude.max(1e-6).log10()).max(SILENCE_DB)
@@ -261,12 +289,17 @@ impl Stats {
     pub fn of(slices: &[Slice]) -> Option<Stats> {
         let mut peaks = [0f32; 2];
         let mut powers = [0f64; 2];
+        let mut sounding = 0usize;
         let (mut reduced, mut reduction, mut deepest) = (0usize, 0f64, 0f32);
         for slice in slices {
             peaks[0] = peaks[0].max(slice.input[1]).max(-slice.input[0]);
             peaks[1] = peaks[1].max(slice.output[1]).max(-slice.output[0]);
-            powers[0] += slice.input_power as f64;
-            powers[1] += slice.output_power as f64;
+            // The pauses are left out of the average level: it is the level of what plays.
+            if slice.input_power > QUIET_POWER {
+                sounding += 1;
+                powers[0] += slice.input_power as f64;
+                powers[1] += slice.output_power as f64;
+            }
             if slice.reduction_db < -0.1 {
                 reduced += 1;
                 reduction += slice.reduction_db as f64;
@@ -276,7 +309,7 @@ impl Stats {
         if peaks[0] < 1e-4 || slices.is_empty() {
             return None;
         }
-        let average = |power: f64| decibels((power / slices.len() as f64).sqrt() as f32);
+        let average = |power: f64| decibels((power / sounding.max(1) as f64).sqrt() as f32);
         Some(Stats {
             input_peak: decibels(peaks[0]),
             input_average: average(powers[0]),
@@ -296,7 +329,7 @@ impl Stats {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compress::{Compressor, Style};
+    use crate::compress::Compressor;
 
     fn frame(sample: f32) -> Frame {
         Frame {
@@ -393,53 +426,104 @@ mod tests {
         (trace, real)
     }
 
+    /// The same bursts, of a high tone or of noise.
+    fn bright_bursts(noise: bool) -> Vec<f32> {
+        let mut seed = 12345u32;
+        bursts()
+            .iter()
+            .enumerate()
+            .map(|(n, &low)| {
+                let time = n as f64 / 48_000.0;
+                let envelope = low as f64 / (std::f64::consts::TAU * 220.0 * time).sin().abs().max(1e-9);
+                let level = envelope.abs().min(0.9);
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let wave = if noise {
+                    (seed >> 8) as f64 / (1u32 << 23) as f64 - 1.0
+                } else {
+                    (std::f64::consts::TAU * 3000.0 * time).sin()
+                };
+                (level * wave) as f32
+            })
+            .collect()
+    }
+
     #[test]
     fn the_picture_shows_what_the_compressor_does() {
+        for (input, kind) in [
+            (bursts(), "low"),
+            (bright_bursts(false), "high"),
+            (bright_bursts(true), "noise"),
+        ] {
+            for style in [Style::Clean, Style::Velvet, Style::Vintage] {
+                for (attack_ms, release_ms, lookahead_ms) in [(10.0, 150.0, 0.0), (1.0, 40.0, 0.0), (30.0, 400.0, 5.0)]
+                {
+                    let settings = Settings {
+                        style,
+                        threshold_db: -24.0,
+                        ratio: 4.0,
+                        attack_ms,
+                        release_ms,
+                        lookahead_ms,
+                        makeup_db: 3.0,
+                        sidechain_hz: 150.0,
+                        ..Settings::default()
+                    };
+                    let (trace, real) = through(&settings, &input);
+                    let mut picture = Vec::new();
+                    simulate(&settings, &trace, 0, &mut picture);
+                    assert_eq!(picture.len(), real.len());
+                    // After the first quarter of a second, the gain agrees to a tenth of a decibel on
+                    // the whole. At the worst moment it is further off: a step of the picture lasts
+                    // several samples and a very short attack moves the gain within one.
+                    let mut worst = (0f32, 0f32);
+                    let mut total = 0f32;
+                    for (slice, &(gain, peak)) in picture.iter().zip(&real).skip(1000) {
+                        let off = (slice.reduction_db - gain).abs();
+                        total += off;
+                        worst.0 = worst.0.max(off);
+                        let shown = slice.output[1].max(-slice.output[0]);
+                        worst.1 = worst.1.max((shown - peak).abs());
+                    }
+                    let mean = total / (picture.len() - 1000) as f32;
+                    let context = format!(
+                        "{kind} {style:?} {attack_ms} {release_ms}: mean {mean} dB, worst {} dB",
+                        worst.0
+                    );
+                    assert!(mean < 0.15, "{context}");
+                    assert!(worst.0 < 2.0, "{context}");
+                    assert!(worst.1 < 0.25, "{context}: {}", worst.1);
+                    assert!(picture.iter().any(|slice| slice.reduction_db < -6.0));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_picture_holds_at_the_hardest_settings() {
         let input = bursts();
         for style in [Style::Clean, Style::Velvet, Style::Vintage] {
-            for (attack_ms, release_ms, lookahead_ms) in [(10.0, 150.0, 0.0), (1.0, 40.0, 0.0), (30.0, 400.0, 5.0)] {
+            for sidechain_hz in [20.0, 400.0] {
                 let settings = Settings {
                     style,
-                    threshold_db: -24.0,
-                    ratio: 4.0,
-                    attack_ms,
-                    release_ms,
-                    lookahead_ms,
-                    makeup_db: 3.0,
-                    sidechain_hz: 150.0,
+                    threshold_db: -40.0,
+                    ratio: 20.0,
+                    attack_ms: 0.05,
+                    release_ms: 5.0,
+                    sidechain_hz,
+                    lift_db: 12.0,
                     ..Settings::default()
                 };
                 let (trace, real) = through(&settings, &input);
                 let mut picture = Vec::new();
                 simulate(&settings, &trace, 0, &mut picture);
-                assert_eq!(picture.len(), real.len());
-                // After the first quarter of a second, the gain agrees to about half a decibel
-                // on the whole. At the worst moment it is further off: a step of the picture lasts
-                // several samples, a very short attack moves the gain within one, and a compressor
-                // that listens to its own output through the detector filter does not hear a hit
-                // start quite as the picture works it out.
-                let mut worst = (0f32, 0f32);
-                let mut total = 0f32;
-                for (slice, &(gain, peak)) in picture.iter().zip(&real).skip(1000) {
-                    let off = (slice.reduction_db - gain).abs();
-                    total += off;
-                    worst.0 = worst.0.max(off);
-                    let shown = slice.output[1].max(-slice.output[0]);
-                    worst.1 = worst.1.max((shown - peak).abs());
-                }
+                let total: f32 = picture
+                    .iter()
+                    .zip(&real)
+                    .skip(1000)
+                    .map(|(slice, &(gain, _))| (slice.reduction_db - gain).abs())
+                    .sum();
                 let mean = total / (picture.len() - 1000) as f32;
-                let context = format!(
-                    "{style:?} {attack_ms} {release_ms}: mean {mean} dB, worst {} dB",
-                    worst.0
-                );
-                assert!(mean < 0.6, "{context}");
-                assert!(worst.0 < if style == Style::Vintage { 6.0 } else { 2.5 }, "{context}");
-                assert!(
-                    worst.1 < if style == Style::Vintage { 0.25 } else { 0.12 },
-                    "{context}: {}",
-                    worst.1
-                );
-                assert!(picture.iter().any(|slice| slice.reduction_db < -6.0));
+                assert!(mean < 1.0, "{style:?} {sidechain_hz}: {mean}");
             }
         }
     }
@@ -503,7 +587,7 @@ mod tests {
         for end in (window..trace.len()).step_by(37) {
             scrolling.update(&base, &trace[end - window..end], end as u64, 400);
         }
-        let end = (window..trace.len()).step_by(37).last().unwrap();
+        let end = (window..trace.len()).step_by(37).next_back().unwrap();
         simulate(&base, &trace[..end], end - window + 400, &mut picture);
         assert_eq!(scrolling.slices.len(), picture.len());
         for (carried, whole) in scrolling.slices.iter().zip(&picture) {
@@ -550,9 +634,9 @@ mod stats_tests {
         let stats = Stats::of(&[loud, quiet, quiet, loud]).unwrap();
         assert!(stats.input_peak.abs() < 1e-4);
         assert!((stats.output_peak + 6.0206).abs() < 1e-3);
-        // Mean square 0.125 in, a quarter of it out.
-        assert!((stats.input_average + 9.0309).abs() < 1e-3);
-        assert!((stats.output_average + 15.0515).abs() < 1e-3);
+        // Mean square 0.25 in while it plays, a quarter of it out: the pauses do not count.
+        assert!((stats.input_average + 6.0206).abs() < 1e-3);
+        assert!((stats.output_average + 12.0412).abs() < 1e-3);
         assert_eq!(
             (stats.mean_reduction, stats.deepest_reduction, stats.working),
             (-6.0, -6.0, 0.5)

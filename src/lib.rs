@@ -466,7 +466,10 @@ impl Plugin for Relief {
             reduction = reduction.min(frame.reduction_db);
             input_peak = input_peak.max(frame.dry[0].abs()).max(frame.dry[1].abs());
             output_peak = output_peak.max(frame.out[0].abs()).max(frame.out[1].abs());
-            last = (frame.level_db, frame.reduction_db);
+            // The loudest moment of the block: a wave read at any other is on its way through zero.
+            if frame.level_db >= last.0 {
+                last = (frame.level_db, frame.reduction_db);
+            }
             let square = |pair: [f32; 2]| (pair[0] * pair[0] + pair[1] * pair[1]) / 2.0;
             powers[0] += (square(frame.dry) - powers[0]) * weight;
             powers[1] += (square(frame.out) - powers[1]) * weight;

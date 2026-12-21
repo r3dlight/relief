@@ -51,7 +51,8 @@ et on règle sur un passage fixe.
 
 ### Trois styles
 
-- **Net** : lit les crêtes de l'entrée et fait exactement ce que disent les réglages.
+- **Net** : lit les crêtes de l'entrée et fait exactement ce que disent les réglages. Chaque crête
+  de l'onde est tenue 3 ms, pour qu'un son tenu reçoive un gain stable.
 - **Velours** : lit le niveau moyen ; après une réduction longue ou profonde, une partie est rendue
   lentement, pour que le niveau ne pompe pas.
 - **Vintage** : écoute sa propre sortie, comme les compresseurs anciens ; l'attaque est plus ronde.
@@ -97,9 +98,10 @@ Limites connues :
 - Les deux canaux reçoivent toujours le même gain ; pas de mode milieu/côté, pas d'entrée de
   détection externe.
 - L'onde affichée est recalculée à partir d'une trace du son à 4 000 points par seconde. Elle suit
-  le traitement réel à un demi-décibel près en moyenne ; l'écart peut atteindre quelques décibels
-  pendant un instant, au début d'une frappe, avec une attaque très courte ou en style Vintage avec
-  le filtre de détection. Les vumètres, eux, mesurent le son réellement traité.
+  le traitement réel à un dixième de décibel près environ en moyenne (mesuré sur des salves de son
+  grave, de son aigu et de bruit, dans les trois styles) ; l'écart peut atteindre deux décibels
+  pendant un instant, au début d'une frappe avec une attaque très courte. Les vumètres, eux,
+  mesurent le son réellement traité.
 - Un changement du filtre de détection ne vaut que pour le son à venir, pas pour l'onde déjà
   affichée.
 - L'anticipation est sans effet en style Vintage.
