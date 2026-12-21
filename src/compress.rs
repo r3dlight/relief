@@ -82,6 +82,26 @@ fn curve(level_db: f64, threshold_db: f64, knee_db: f64, slope: f64, range_db: f
     gain.max(-range_db)
 }
 
+/// The same gain, worked out from the level that comes out instead of the one that goes in: what
+/// a compressor that listens to its own output has to apply to settle on [`curve`].
+fn curve_fed(out_db: f64, threshold_db: f64, knee_db: f64, slope: f64, range_db: f64) -> f64 {
+    if slope >= 0.0 {
+        return 0.0;
+    }
+    // How far the output is above the foot of the knee.
+    let above = out_db - threshold_db + knee_db / 2.0;
+    let gain = if above <= 0.0 {
+        0.0
+    } else if knee_db > 0.0 && above < knee_db * (1.0 + slope / 2.0) {
+        // The input level that gives this output within the knee.
+        let into = (-1.0 + (1.0 + 2.0 * slope * above / knee_db).max(0.0).sqrt()) * knee_db / slope;
+        above - into
+    } else {
+        slope / (1.0 + slope) * (out_db - threshold_db)
+    };
+    gain.max(-range_db)
+}
+
 /// Sound this far under the threshold gets the whole lift; further down it is given less and less,
 /// so that the noise between the notes does not come up with the valleys.
 const LIFT_REACH_DB: f64 = 40.0;
@@ -183,6 +203,7 @@ pub struct Law {
     rms: f64,
     hold: u32,
     peak_hold: u32,
+    whole_hold: u32,
     peak_fall: f64,
     threshold_db: f64,
     knee_db: f64,
@@ -200,19 +221,26 @@ impl Law {
         } else {
             settings.attack_ms
         };
+        let ahead_ms = if feedback {
+            0.0
+        } else {
+            settings.lookahead_ms.clamp(0.0, MAX_LOOKAHEAD_MS)
+        };
         Self {
             feedback,
             average: settings.style != Style::Clean,
             velvet: settings.style == Style::Velvet,
-            // Listening to its own output, the compressor needs a steeper slope for the same ratio.
-            slope: if feedback { -(ratio - 1.0) } else { 1.0 / ratio - 1.0 },
+            slope: 1.0 / ratio - 1.0,
             attack: glide(attack_ms, rate),
             release: glide(settings.release_ms, rate),
             slow_attack: glide(attack_ms * 4.0 + 5.0, rate),
             slow_release: glide(settings.release_ms * 6.0, rate),
             rms: glide(RMS_MS, rate),
-            hold: (settings.hold_ms.max(0.0) * 0.001 * rate) as u32,
+            // The sound comes out later by the look-ahead: the gain waits that long before it comes
+            // back, and so does the lift, or the end of each note would get both too early.
+            hold: ((settings.hold_ms.max(0.0) + ahead_ms) * 0.001 * rate) as u32,
             peak_hold: (PEAK_HOLD_MS * 0.001 * rate).round() as u32,
+            whole_hold: ((PEAK_HOLD_MS + ahead_ms) * 0.001 * rate).round() as u32,
             peak_fall: glide(PEAK_FALL_MS, rate),
             threshold_db: settings.threshold_db,
             knee_db: settings.knee_db,
@@ -230,10 +258,10 @@ struct Crest {
 }
 
 impl Crest {
-    fn step(&mut self, law: &Law, peak: f64) -> f64 {
+    fn step(&mut self, law: &Law, peak: f64, hold: u32) -> f64 {
         if peak >= self.value {
             self.value = peak;
-            self.hold = law.peak_hold;
+            self.hold = hold;
         } else if self.hold > 0 {
             self.hold -= 1;
         } else {
@@ -289,20 +317,24 @@ impl Detector {
         // Listening to its own output, the detector hears the input at the gain it has just set.
         let fed_db = if law.feedback { self.gain_db } else { 0.0 };
         self.mean_square = heard.square + (self.mean_square - heard.square) * law.rms + 1e-30;
-        let crest = self.crest.step(law, heard.peak);
+        let crest = self.crest.step(law, heard.peak, law.peak_hold);
         let input_db = if law.average {
             (10.0 * self.mean_square.log10() + RMS_TO_PEAK_DB).max(FLOOR_DB)
         } else {
             decibels(crest)
         };
 
-        let target = curve(
-            input_db + fed_db,
-            law.threshold_db,
-            law.knee_db,
-            law.slope,
-            law.range_db,
-        );
+        let target = if law.feedback {
+            curve_fed(
+                input_db + fed_db,
+                law.threshold_db,
+                law.knee_db,
+                law.slope,
+                law.range_db,
+            )
+        } else {
+            curve(input_db, law.threshold_db, law.knee_db, law.slope, law.range_db)
+        };
         // At the target too: the hold starts when the level lets go, not once the gain has arrived.
         if target <= self.gain_db {
             self.gain_db = target + (self.gain_db - target) * law.attack;
@@ -333,6 +365,11 @@ impl Detector {
         (gain_db + self.lift(law, whole), input_db)
     }
 
+    /// The part of the last gain that was a lift, in decibels.
+    pub fn lift_db(&self) -> f64 {
+        self.lift_db
+    }
+
     /// The gain given to a valley. It goes by the average level of the input as it is: a wave goes
     /// through zero twice a cycle and is no valley for that, and a bass kept out of the detector
     /// is none either. It comes up as slowly as the gain comes back, but is taken away the moment a
@@ -343,7 +380,7 @@ impl Detector {
             return 0.0;
         }
         self.whole_mean_square = whole.square + (self.whole_mean_square - whole.square) * law.rms + 1e-30;
-        let crest_db = decibels(self.whole_crest.step(law, whole.peak));
+        let crest_db = decibels(self.whole_crest.step(law, whole.peak, law.whole_hold));
         let average_db = (10.0 * self.whole_mean_square.log10() + RMS_TO_PEAK_DB).max(FLOOR_DB);
         let target = lift(average_db, law.threshold_db, law.knee_db, law.lift_db);
         let coefficient = if target < self.lift_db { law.attack } else { law.release };
@@ -450,7 +487,8 @@ impl Compressor {
             // input, never the output: the moves of the gain would come back through it as highs.
             let (mut peak, mut whole_peak, mut whole_square) = (0.0f64, 0.0f64, 0.0f64);
             for track in 0..count {
-                let sample = input[track] as f64;
+                // No louder than +18 dB for the detector: a wild sample would hold it down for long.
+                let sample = (input[track] as f64).clamp(-8.0, 8.0);
                 let heard = if filtered {
                     self.filters[track].process(sample)
                 } else {
@@ -978,6 +1016,82 @@ mod tests {
             let (_, reduction) = run(&settings, &sine(-32.0, 440.0, 2.0));
             let (low, high) = gain_range(&reduction, 1.5);
             assert!(low > 5.8 && high < 6.2, "{style:?}: {low} to {high}");
+        }
+    }
+    #[test]
+    fn vintage_settles_on_the_curve_with_any_knee() {
+        for (ratio, knee_db) in [
+            (20.0, 24.0),
+            (8.0, 12.0),
+            (4.0, 12.0),
+            (2.0, 12.0),
+            (1.5, 6.0),
+            (4.0, 0.0),
+        ] {
+            for level_db in [-40.0, -30.0, -24.0, -18.0, -6.0, 0.0] {
+                let settings = Settings {
+                    style: Style::Vintage,
+                    threshold_db: -24.0,
+                    ratio,
+                    knee_db,
+                    ..Settings::default()
+                };
+                let (_, reduction) = run(&settings, &sine(level_db, 1000.0, 1.5));
+                let (low, high) = gain_range(&reduction, 1.2);
+                let expected = static_gain_db(level_db, &settings) as f32;
+                assert!(
+                    (low - expected).abs() < 0.2 && (high - expected).abs() < 0.2,
+                    "{ratio}:1 knee {knee_db} at {level_db}: {low} to {high}, curve {expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn with_look_ahead_the_end_of_a_note_keeps_its_gain() {
+        // A loud burst, then a quiet tail: the gain must not come back while the burst is still
+        // on its way out, nor the lift come up under it.
+        for (style, lift_db) in [(Style::Clean, 0.0), (Style::Clean, 12.0), (Style::Velvet, 12.0)] {
+            let settings = Settings {
+                style,
+                threshold_db: -20.0,
+                ratio: 4.0,
+                knee_db: 0.0,
+                attack_ms: 1.0,
+                release_ms: 5.0,
+                lookahead_ms: 20.0,
+                lift_db,
+                ..Settings::default()
+            };
+            let mut input = sine(-6.0, 1000.0, 0.5);
+            input.extend(sine(-50.0, 1000.0, 0.3));
+            let (output, _) = run(&settings, &input);
+            // The last 20 ms of the burst, as they come out.
+            let end = (0.5 * RATE) as usize + (0.02 * RATE) as usize;
+            let last = peak_db(&output[end - (0.018 * RATE) as usize..end - 48]);
+            let steady = peak_db(&output[(0.3 * RATE) as usize..(0.4 * RATE) as usize]);
+            assert!(
+                (last - steady).abs() < 0.5,
+                "{style:?} lift {lift_db}: {last} against {steady}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_wild_sample_does_not_hold_the_gain_down_for_long() {
+        for style in [Style::Clean, Style::Velvet, Style::Vintage] {
+            let settings = Settings {
+                style,
+                ..Settings::default()
+            };
+            let mut input = vec![0.0f32; 4800];
+            input[100] = 3e38;
+            input.extend(sine(-30.0, 1000.0, 1.0));
+            let (_, reduction) = run(&settings, &input);
+            // Velvet lets go slowly by design.
+            let floor = if style == Style::Velvet { -3.0 } else { -0.5 };
+            let gain = reduction[(0.6 * RATE) as usize];
+            assert!(gain > floor, "{style:?}: {gain}");
         }
     }
 }

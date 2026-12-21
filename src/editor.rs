@@ -4,7 +4,7 @@
 use crate::compress::{self, Settings};
 use crate::goals::{Goal, GOALS};
 use crate::i18n::{Lang, Strings};
-use crate::scope::{Picture, Scope, Slice, Stats, Step, PER_SECOND, RUN_UP_SECONDS, SHOWN_SECONDS};
+use crate::scope::{Picture, Scope, Slice, Stats, Step, PER_SECOND, WHOLE};
 use crate::{Meters, ReliefParams, StyleParam, SyncParam};
 use nih_plug::prelude::{Editor, Enum, EnumParam, Param, ParamSetter};
 use nih_plug_egui::create_egui_editor;
@@ -64,8 +64,6 @@ struct State {
     /// What the compressor makes of it with the controls as they are now: what the scope shows.
     picture: Picture,
     frozen: bool,
-    /// Whether the trace was read whole since the scope was frozen.
-    kept_whole: bool,
     stats: Option<Stats>,
     measured: f64,
     /// Deepest reduction lately and when, then the same for the peaks in and out (in decibels).
@@ -136,7 +134,6 @@ pub fn create(params: Arc<ReliefParams>, meters: Arc<Meters>, scope: Arc<Scope>)
             written: 0,
             picture: Picture::default(),
             frozen: false,
-            kept_whole: false,
             stats: None,
             measured: f64::MIN,
             reduction_hold: (0.0, 0.0),
@@ -154,18 +151,15 @@ pub fn create(params: Arc<ReliefParams>, meters: Arc<Meters>, scope: Arc<Scope>)
         move |ctx, setter, state| {
             let now = ctx.input(|input| input.time);
             state.text = Lang::from_setting(&state.params.language.read()).strings();
-            let run_up = (RUN_UP_SECONDS * PER_SECOND) as usize;
-            let shown = (state.params.zoom.value().seconds() * PER_SECOND) as usize;
-            if !state.frozen {
-                state.written = state.scope.read(shown + run_up, &mut state.trace);
-                state.kept_whole = false;
-            } else if !state.kept_whole {
-                // Frozen: everything there is is kept, so that the zoom still has it to show.
-                let whole = ((SHOWN_SECONDS + RUN_UP_SECONDS) * PER_SECOND) as usize;
-                state.written = state.scope.read(whole, &mut state.trace);
-                state.kept_whole = true;
+            // Everything there is is read, whatever the zoom: what is not shown settles the gain
+            // before the left edge, however long the release, and the zoom still has it to show
+            // while frozen.
+            if !state.frozen || state.trace.is_empty() {
+                state.written = state.scope.read(WHOLE, &mut state.trace);
             }
-            let trace = &state.trace[state.trace.len().saturating_sub(shown + run_up)..];
+            let shown = (state.params.zoom.value().seconds() * PER_SECOND) as usize;
+            let run_up = state.trace.len().saturating_sub(shown);
+            let trace = &state.trace[..];
             // The picture is worked out from the input and the controls as they are: turning one
             // redraws the whole wave at once, frozen or not.
             let settings = state.params.settings(state.meters.bpm.load(Ordering::Relaxed));

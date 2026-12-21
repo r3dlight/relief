@@ -96,11 +96,24 @@ Known limits:
 - The wave on screen is worked out from a trace of the sound at 4,000 points per second. It follows
   the real processing to about a tenth of a decibel on average (measured on bursts of a low tone, a
   high tone and noise, in the three styles); it can be up to two decibels off for an instant, at
-  the start of a hit with a very short attack. The
+  the start of a hit, with an attack of 1 ms or more. Under 1 ms the gain moves faster than a
+  point of the trace lasts: on a click, one point can be many decibels off. The
   meters measure the sound as really processed.
 - A change of the detector filter only applies to the sound to come, not to the wave already on
   screen.
 - The look-ahead has no effect in the Vintage style.
+- The times on the knobs are exact in the Clean style only (attack and release reach 90 % of the
+  way in the time shown; the release is about 4 ms longer, the time a crest is held). In Velvet the
+  release is several times longer after a long reduction, by design, and the average-level
+  detector does not attack in less than about 2 ms. In Vintage the loop makes the attack faster
+  than the knob says, the more so the higher the ratio (about 27 ms for 100 ms at 4:1).
+- With look-ahead, the gain waits that long before it comes back, so that the end of a note keeps
+  its gain: the release starts later by the look-ahead.
+- Valleys takes its gain away the moment a peak passes the foot of the knee. On dense sound whose
+  peaks sit just under the knee, that works as a limiter: listen before trusting it.
+- The detector reads nothing above +18 dBFS.
+- Changing the look-ahead, or going to or from Vintage with look-ahead on, changes the latency: the
+  host may interrupt the sound for an instant.
 - The display is redrawn continuously.
 
 ## To do

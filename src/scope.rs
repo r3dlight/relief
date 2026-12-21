@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub const PER_SECOND: f64 = 4000.0;
 pub const SHOWN_SECONDS: f64 = 12.0;
 pub const RUN_UP_SECONDS: f64 = 1.5;
+/// The most that is ever read: the longest view and its run-up.
+pub const WHOLE: usize = (PER_SECOND * (SHOWN_SECONDS + RUN_UP_SECONDS)) as usize;
 /// Steps of the detector per step of the trace in [`Style::Vintage`].
 const FEEDBACK_TURNS: usize = 4;
 /// Half a second more than is ever asked for: the audio thread writes on while the interface reads.
@@ -153,8 +155,10 @@ pub struct Picture {
     pub slices: Vec<Slice>,
     detector: Detector,
     gain: f64,
-    /// What the last step was multiplied by; not a number before the first.
-    factor: f32,
+    /// The reduction of the last step, as a gain, and its lift in decibels; not numbers before the
+    /// first.
+    reduction: f64,
+    lift_db: f64,
     /// What `slices` was worked out for: the controls, the count of steps written when the trace
     /// was read, and its length.
     settings: Option<Settings>,
@@ -184,7 +188,8 @@ impl Picture {
             self.slices.clear();
             self.detector = Detector::default();
             self.gain = 1.0;
-            self.factor = f32::NAN;
+            self.reduction = f64::NAN;
+            self.lift_db = f64::NAN;
             0
         };
         self.settings = Some(*settings);
@@ -222,6 +227,17 @@ impl Picture {
                 gain_db = self.detector.step(&law, heard, whole).0;
             }
             self.gain = 10f64.powf(gain_db / 20.0);
+            // The gain moves within a step. Its extremes went out somewhere between the reduction
+            // before and after; the lift is gone the moment a peak comes, so the lower one counts.
+            let lift_db = self.detector.lift_db();
+            let reduction = 10f64.powf((gain_db - lift_db) / 20.0);
+            let between = if self.reduction.is_nan() {
+                self.gain
+            } else {
+                (reduction + self.reduction) * 0.5 * 10f64.powf(lift_db.min(self.lift_db) / 20.0)
+            };
+            self.reduction = reduction;
+            self.lift_db = lift_db;
             if index < run_up {
                 continue;
             }
@@ -230,18 +246,14 @@ impl Picture {
             } else {
                 Step::default()
             };
-            let factor = if settings.delta {
-                1.0 - self.gain
-            } else {
-                1.0 + (self.gain * makeup - 1.0) * mix
-            } as f32;
-            // The gain moves within a step: its extremes went out somewhere between the two gains.
-            let between = if self.factor.is_nan() {
-                factor
-            } else {
-                (factor + self.factor) * 0.5
+            let shape = |gain: f64| {
+                if settings.delta {
+                    1.0 - gain
+                } else {
+                    1.0 + (gain * makeup - 1.0) * mix
+                }
             };
-            self.factor = factor;
+            let (factor, between) = (shape(self.gain) as f32, shape(between) as f32);
             let ends = [sound.low * between, sound.high * between];
             self.slices.push(Slice {
                 input: [sound.low, sound.high],
@@ -306,7 +318,7 @@ impl Stats {
             }
             deepest = deepest.min(slice.reduction_db);
         }
-        if peaks[0] < 1e-4 || slices.is_empty() {
+        if peaks[0] < 1e-4 || sounding == 0 {
             return None;
         }
         let average = |power: f64| decibels((power / sounding.max(1) as f64).sqrt() as f32);
@@ -495,6 +507,30 @@ mod tests {
                     assert!(picture.iter().any(|slice| slice.reduction_db < -6.0));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_hit_after_a_lifted_valley_is_not_drawn_higher_than_it_is() {
+        let input = bursts();
+        for style in [Style::Clean, Style::Velvet, Style::Vintage] {
+            let settings = Settings {
+                style,
+                threshold_db: -12.0,
+                attack_ms: 3.0,
+                release_ms: 50.0,
+                lift_db: 12.0,
+                ..Settings::default()
+            };
+            let (trace, real) = through(&settings, &input);
+            let mut picture = Vec::new();
+            simulate(&settings, &trace, 0, &mut picture);
+            let drawn = picture
+                .iter()
+                .skip(1000)
+                .fold(0f32, |peak, slice| peak.max(slice.output[1]));
+            let heard = real.iter().skip(1000).fold(0f32, |peak, &(_, out)| peak.max(out));
+            assert!((drawn - heard).abs() < 0.08, "{style:?}: drawn {drawn}, heard {heard}");
         }
     }
 

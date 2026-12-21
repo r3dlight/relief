@@ -100,11 +100,26 @@ Limites connues :
 - L'onde affichée est recalculée à partir d'une trace du son à 4 000 points par seconde. Elle suit
   le traitement réel à un dixième de décibel près environ en moyenne (mesuré sur des salves de son
   grave, de son aigu et de bruit, dans les trois styles) ; l'écart peut atteindre deux décibels
-  pendant un instant, au début d'une frappe avec une attaque très courte. Les vumètres, eux,
+  pendant un instant, au début d'une frappe, avec une attaque de 1 ms ou plus. En dessous de 1 ms,
+  le gain bouge plus vite que ne dure un point de la trace : sur un clic, un point peut être faux
+  de nombreux décibels. Les vumètres, eux,
   mesurent le son réellement traité.
 - Un changement du filtre de détection ne vaut que pour le son à venir, pas pour l'onde déjà
   affichée.
 - L'anticipation est sans effet en style Vintage.
+- Les temps des boutons ne sont exacts qu'en style Net (attaque et relâchement font 90 % du chemin
+  dans le temps affiché ; le relâchement dure environ 4 ms de plus, le temps qu'une crête est
+  tenue). En Velours, le relâchement est plusieurs fois plus long après une longue réduction, c'est
+  voulu, et la détection du niveau moyen n'attaque pas en moins de 2 ms environ. En Vintage, la
+  boucle rend l'attaque plus rapide que ne dit le bouton, d'autant plus que le taux est élevé
+  (environ 27 ms pour 100 ms à 4:1).
+- Avec l'anticipation, le gain attend ce temps-là avant de remonter, pour que la fin d'une note
+  garde son gain : le relâchement commence plus tard, de la durée de l'anticipation.
+- Creux retire son gain dès qu'un pic passe le pied du coude. Sur un son dense dont les pics sont
+  juste sous le coude, cela agit comme un limiteur : à écouter avant de s'y fier.
+- La détection ne lit rien au-dessus de +18 dBFS.
+- Changer l'anticipation, ou passer vers ou depuis Vintage avec de l'anticipation, change la
+  latence : l'hôte peut couper le son un instant.
 - L'affichage est redessiné en continu.
 
 ## À faire
