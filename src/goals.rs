@@ -121,6 +121,7 @@ mod tests {
             mean_reduction: 0.0,
             deepest_reduction: 0.0,
             working: 0.0,
+            valleys: None,
         }
     }
 

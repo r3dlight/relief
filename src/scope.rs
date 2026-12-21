@@ -286,6 +286,57 @@ pub struct Stats {
     pub deepest_reduction: f32,
     /// Share of the time the compressor works, 0 to 1.
     pub working: f32,
+    /// The valleys: what plays at least 6 dB under the average level. Their level as the detector
+    /// reads it and the gain reduction they get on average (zero or less); `None` when the sound
+    /// has none to speak of.
+    pub valleys: Option<Valleys>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Valleys {
+    pub level: f32,
+    pub reduction: f32,
+}
+
+/// What is wrong with the controls when the valleys are pulled down with the peaks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Advice {
+    /// The valleys are above the foot of the knee: they are compressed as well, by `reduction`
+    /// decibels. A threshold around `suggested` would leave them alone.
+    ThresholdTooLow { reduction: f32, suggested: f32 },
+    /// The valleys are under the threshold, but the gain has no time to come back in them.
+    GainStaysDown { reduction: f32 },
+}
+
+/// Valleys pulled down by less than this are left without a word, in decibels; and by less than
+/// that when it is only the release that lingers in them, as any release does a little.
+const VALLEYS_SPARED_DB: f32 = -1.0;
+const RELEASE_SPARED_DB: f32 = -3.0;
+
+impl Stats {
+    /// Says so when the compressor turns everything down, the valleys with the peaks, instead of
+    /// bringing the peaks towards the valleys.
+    pub fn advice(&self, settings: &Settings) -> Option<Advice> {
+        let valleys = self.valleys?;
+        if valleys.reduction > VALLEYS_SPARED_DB || settings.ratio <= 1.0 {
+            return None;
+        }
+        let foot = (settings.threshold_db - settings.knee_db / 2.0) as f32;
+        Some(if valleys.level > foot {
+            // The foot of the knee a little above the valleys, to the half decibel.
+            let suggested = valleys.level + 1.0 + settings.knee_db as f32 / 2.0;
+            Advice::ThresholdTooLow {
+                reduction: valleys.reduction,
+                suggested: ((suggested * 2.0).ceil() / 2.0).min(0.0),
+            }
+        } else if valleys.reduction > RELEASE_SPARED_DB {
+            return None;
+        } else {
+            Advice::GainStaysDown {
+                reduction: valleys.reduction,
+            }
+        })
+    }
 }
 
 const SILENCE_DB: f32 = -120.0;
@@ -321,6 +372,21 @@ impl Stats {
         if peaks[0] < 1e-4 || sounding == 0 {
             return None;
         }
+        // The valleys: a second pass, now that the average is known.
+        let low = (powers[0] / sounding as f64 * 0.25) as f32;
+        let (mut count, mut power, mut pulled) = (0usize, 0f64, 0f64);
+        for slice in slices {
+            if slice.input_power > QUIET_POWER && slice.input_power < low {
+                count += 1;
+                power += slice.input_power as f64;
+                pulled += slice.reduction_db as f64;
+            }
+        }
+        let valleys = (count * 20 >= sounding).then(|| Valleys {
+            // As the detector reads it: a sine reads 3 dB lower on average than at its peaks.
+            level: decibels((power / count as f64).sqrt() as f32) + 3.0103,
+            reduction: (pulled / count as f64) as f32,
+        });
         let average = |power: f64| decibels((power / sounding.max(1) as f64).sqrt() as f32);
         Some(Stats {
             input_peak: decibels(peaks[0]),
@@ -334,6 +400,7 @@ impl Stats {
             },
             deepest_reduction: deepest,
             working: reduced as f32 / slices.len() as f32,
+            valleys,
         })
     }
 }
@@ -677,5 +744,67 @@ mod stats_tests {
             (stats.mean_reduction, stats.deepest_reduction, stats.working),
             (-6.0, -6.0, 0.5)
         );
+    }
+    /// A second of a note that goes from loud to quiet, measured with these controls.
+    fn measured(settings: &Settings) -> Stats {
+        let input: Vec<f32> = (0..96_000)
+            .map(|n| {
+                let time = n as f64 / 48_000.0;
+                let level = if time % 0.5 < 0.1 { 0.8 } else { 0.08 };
+                (level * (std::f64::consts::TAU * 440.0 * time).sin()) as f32
+            })
+            .collect();
+        let scope = Scope::default();
+        let mut collector = Collector::new(48_000.0);
+        let mut compressor = crate::compress::Compressor::new(48_000.0);
+        compressor.reset();
+        let mut output = input.clone();
+        compressor.process(settings, &mut [&mut output[..]], |frame| collector.add(frame, &scope));
+        let mut trace = Vec::new();
+        scope.read(8000, &mut trace);
+        let mut picture = Vec::new();
+        simulate(settings, &trace, 2000, &mut picture);
+        Stats::of(&picture).unwrap()
+    }
+
+    #[test]
+    fn a_threshold_under_the_valleys_is_pointed_out() {
+        // Peaks at -2 dB, valleys at -22 dB.
+        let settings = Settings {
+            threshold_db: -36.0,
+            release_ms: 40.0,
+            ..Settings::default()
+        };
+        let stats = measured(&settings);
+        let Some(Advice::ThresholdTooLow { reduction, suggested }) = stats.advice(&settings) else {
+            panic!("{:?}", stats.advice(&settings));
+        };
+        assert!(reduction < -6.0, "{reduction}");
+        assert!((-19.0..=-16.0).contains(&suggested), "{suggested}");
+        // With the threshold where it says, nothing is said any more.
+        let better = Settings {
+            threshold_db: suggested as f64,
+            ..settings
+        };
+        assert_eq!(measured(&better).advice(&better), None);
+    }
+
+    #[test]
+    fn a_gain_that_stays_down_in_the_valleys_is_pointed_out() {
+        let settings = Settings {
+            threshold_db: -12.0,
+            release_ms: 2000.0,
+            ..Settings::default()
+        };
+        let stats = measured(&settings);
+        assert!(
+            matches!(stats.advice(&settings), Some(Advice::GainStaysDown { .. })),
+            "{stats:?}"
+        );
+        let faster = Settings {
+            release_ms: 60.0,
+            ..settings
+        };
+        assert_eq!(measured(&faster).advice(&faster), None);
     }
 }

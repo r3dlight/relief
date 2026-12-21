@@ -38,6 +38,11 @@ et on règle sur un passage fixe.
 
 - **Seuil, Taux, Coude, Attaque, Relâchement, Gain** : les réglages de base. Le taux va de 1:1 à
   20:1 avec beaucoup de course en bas de l'échelle (1,05:1, 1,2:1…) et Maj pour le réglage fin.
+- **Un avertissement dans l'onde** quand les creux descendent avec les pics : si le seuil est sous
+  les creux, donc que tout est baissé, il dit de combien et quel seuil les laisserait tranquilles ;
+  si le seuil est bon mais que le gain n'a pas le temps de remonter (3 dB ou plus encore retirés
+  dans les creux), il dit de raccourcir le relâchement. Les creux sont ce qui joue 6 dB ou plus
+  sous le niveau moyen du passage affiché.
 - **Creux** : remonte ce qui est sous le seuil, jusqu'à 12 dB, sans toucher aux pics (compression
   vers le haut). Le bruit de fond, très en dessous, n'est pas remonté. La part remontée se voit en
   vert en bas de l'onde.

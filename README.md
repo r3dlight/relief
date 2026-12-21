@@ -38,6 +38,11 @@ wave stays in place and you set the controls on a fixed passage.
 
 - **Threshold, Ratio, Knee, Attack, Release, Gain**: the basics. The ratio runs from 1:1 to 20:1
   with a lot of travel at the low end (1.05:1, 1.2:1…) and Shift for fine setting.
+- **A warning in the scope** when the valleys go down with the peaks: if the threshold is under the
+  valleys, so that everything is turned down, it says by how much and what threshold would leave
+  them alone; if the threshold is right but the gain has no time to come back (3 dB or more still
+  off in the valleys), it says to shorten the release. Valleys are what plays 6 dB or more under
+  the average level of the passage shown.
 - **Valleys**: raises what is under the threshold, by up to 12 dB, without touching the peaks
   (upward compression). The noise floor, far below, is not raised. What is raised shows in green at
   the bottom of the wave.

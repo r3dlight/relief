@@ -4,7 +4,7 @@
 use crate::compress::{self, Settings};
 use crate::goals::{Goal, GOALS};
 use crate::i18n::{Lang, Strings};
-use crate::scope::{Picture, Scope, Slice, Stats, Step, PER_SECOND, WHOLE};
+use crate::scope::{Advice, Picture, Scope, Slice, Stats, Step, PER_SECOND, WHOLE};
 use crate::{Meters, ReliefParams, StyleParam, SyncParam};
 use nih_plug::prelude::{Editor, Enum, EnumParam, Param, ParamSetter};
 use nih_plug_egui::create_egui_editor;
@@ -113,6 +113,17 @@ fn decibels(amplitude: f32) -> f32 {
 }
 
 /// A level as it is written: half a decibel is as fine as a reading needs to be.
+/// What is said in the scope when the valleys are pulled down.
+fn advice_text(text: &Strings, advice: Advice) -> String {
+    match advice {
+        Advice::ThresholdTooLow { reduction, suggested } => text
+            .threshold_too_low
+            .replace("{reduction}", &signed(reduction))
+            .replace("{suggested}", &signed(suggested)),
+        Advice::GainStaysDown { reduction } => text.gain_stays_down.replace("{reduction}", &signed(reduction)),
+    }
+}
+
 fn signed(db: f32) -> String {
     let rounded = (db * 2.0).round() / 2.0;
     if rounded > 0.0 {
@@ -582,6 +593,17 @@ fn draw_scope(ui: &mut egui::Ui, setter: &ParamSetter, state: &mut State, rect: 
             FontId::proportional(10.5),
             THRESHOLD,
         );
+    }
+    // A word when the valleys go down with the peaks: more threshold than the aim asks for.
+    let settings = state.params.settings(state.meters.bpm.load(Ordering::Relaxed));
+    if let Some(advice) = state.stats.and_then(|stats| stats.advice(&settings)) {
+        let words = advice_text(text, advice);
+        let font = FontId::proportional(11.5);
+        let anchor = pos2(inner.right() - 10.0, inner.bottom() - 12.0);
+        let galley = painter.layout_no_wrap(words, font, REDUCTION);
+        let place = Align2::RIGHT_CENTER.anchor_size(anchor, galley.size());
+        painter.rect_filled(place.expand2(vec2(8.0, 4.0)), 5.0, faded(WELL, 0.92));
+        painter.galley(place.min, galley, REDUCTION);
     }
     ui.painter()
         .rect_stroke(rect, 8.0, stroke(1.0, LINE), StrokeKind::Inside);

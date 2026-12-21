@@ -211,7 +211,19 @@ impl Default for ReliefParams {
             editor_state: EguiState::from_size(editor::WIDTH, editor::HEIGHT),
             language: Arc::default(),
             style: EnumParam::new("Style", StyleParam::Clean),
-            threshold: decibels("Threshold", defaults.threshold_db as f32, -60.0, 0.0, false),
+            // `RELIEF_DEMO=low` starts the demonstration with far too low a threshold, to show what
+            // the scope says then.
+            threshold: decibels(
+                "Threshold",
+                if std::env::var("RELIEF_DEMO").is_ok_and(|demo| demo == "low") {
+                    -42.0
+                } else {
+                    defaults.threshold_db as f32
+                },
+                -60.0,
+                0.0,
+                false,
+            ),
             ratio: FloatParam::new(
                 "Ratio",
                 defaults.ratio as f32,
