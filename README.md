@@ -12,6 +12,12 @@ drawn in the wave and set there with the mouse. Compress by sight, then check by
 
 ## What you see
 
+**The whole wave on screen follows the controls in real time.** The plugin keeps the last seconds
+of the sound that came in and works out what the compressor does to them with the controls as they
+are now: turning the threshold, the attack, the release, the ratio, the knee or the gain redraws the
+whole output wave and the reduction curve at once, not only the sound to come. With **Freeze**, the
+wave stays in place and you set the controls on a fixed passage.
+
 - **The input wave in grey, the output wave in blue over it.** The grey that rises above the blue is
   what the compressor took off: shaved peaks show one by one.
 - **The gain reduction in orange**, at the top, on the same time scale: how fast the gain goes down
@@ -72,7 +78,7 @@ To see the interface without a host: `RELIEF_DEMO=1 cargo run --release -- --bac
 ## State of the project
 
 Relief is brand new. Checked by the automatic tests: the curve and its knee, the attack, hold and
-release times, the three styles, the look-ahead, the detector filter, the valleys, the blend,
+release times, the three styles, the look-ahead, the detector filter, the valleys, how closely the wave on screen follows the real processing, the blend,
 hearing what is cut, independence from the buffer size, invalid samples, the measures of the
 display. The interface was checked on captures of the standalone binary, in French and in English.
 
@@ -86,6 +92,13 @@ Known limits:
 - The peaks measured are sample peaks, not true peaks between samples.
 - Changing the look-ahead while playing can click.
 - Both channels always get the same gain; no mid/side mode, no external detector input.
+- The wave on screen is worked out from a trace of the sound at 4,000 points per second. It follows
+  the real processing to half a decibel on average; it can be a few decibels off for an instant, at
+  the start of a hit, with a very short attack or in the Vintage style with the detector filter. The
+  meters measure the sound as really processed.
+- A change of the detector filter only applies to the sound to come, not to the wave already on
+  screen.
+- The look-ahead has no effect in the Vintage style.
 - The display is redrawn continuously.
 
 ## To do

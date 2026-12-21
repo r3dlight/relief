@@ -12,6 +12,12 @@ et s'y règlent à la souris. On compresse à l'œil, puis on vérifie à l'orei
 
 ## Ce qu'on voit
 
+**Toute l'onde affichée suit les réglages en temps réel.** Le plugin garde les dernières secondes
+du son qui entre et recalcule ce que le compresseur en fait avec les réglages du moment : tourner le
+seuil, l'attaque, le relâchement, le taux, le coude ou le gain redessine aussitôt toute l'onde de
+sortie et la courbe de réduction, pas seulement le son à venir. Avec **Figer**, l'onde reste en place
+et on règle sur un passage fixe.
+
 - **L'onde d'entrée en gris, l'onde de sortie en bleu par-dessus.** Le gris qui dépasse du bleu est
   ce que le compresseur a retiré : les pics rabotés se voient un par un.
 - **La réduction de gain en orange**, en haut, sur la même échelle de temps : on voit à quelle
@@ -73,7 +79,7 @@ Pour voir l'interface sans hôte : `RELIEF_DEMO=1 cargo run --release -- --backe
 
 Relief est tout neuf. Vérifié par les tests automatiques : la courbe et son coude, les temps
 d'attaque, de maintien et de relâchement, les trois styles, l'anticipation, le filtre de détection,
-les creux, le mélange, l'écoute du retiré, l'indépendance à la taille de tampon, les échantillons
+les creux, la fidélité de l'onde affichée au traitement réel, le mélange, l'écoute du retiré, l'indépendance à la taille de tampon, les échantillons
 invalides, les mesures de l'affichage. L'interface a été contrôlée sur des captures du binaire
 autonome, en français et en anglais.
 
@@ -90,6 +96,13 @@ Limites connues :
 - Changer l'anticipation pendant la lecture peut faire un clic.
 - Les deux canaux reçoivent toujours le même gain ; pas de mode milieu/côté, pas d'entrée de
   détection externe.
+- L'onde affichée est recalculée à partir d'une trace du son à 4 000 points par seconde. Elle suit
+  le traitement réel à un demi-décibel près en moyenne ; l'écart peut atteindre quelques décibels
+  pendant un instant, au début d'une frappe, avec une attaque très courte ou en style Vintage avec
+  le filtre de détection. Les vumètres, eux, mesurent le son réellement traité.
+- Un changement du filtre de détection ne vaut que pour le son à venir, pas pour l'onde déjà
+  affichée.
+- L'anticipation est sans effet en style Vintage.
 - L'affichage est redessiné en continu.
 
 ## À faire

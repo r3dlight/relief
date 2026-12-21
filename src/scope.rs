@@ -1,35 +1,36 @@
-//! What the display shows of the last seconds: the audio thread writes it, the interface reads it,
-//! neither waits for the other.
+//! What the display works from. The audio thread keeps a trace of the last seconds of input, a few
+//! thousand steps per second; the interface works out from it what the compressor does with the
+//! controls as they are now, so the whole picture follows a control the moment it is turned.
 
-use crate::compress::Frame;
+use crate::compress::{Detector, Frame, Law, Settings};
 use nih_plug::prelude::AtomicF32;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Slices of sound kept per second, and for how many seconds.
-pub const PER_SECOND: f64 = 240.0;
-pub const SECONDS: f64 = 12.0;
-pub const LENGTH: usize = (PER_SECOND * SECONDS) as usize;
+/// Steps of the trace per second, and for how many seconds it is kept: what the scope shows at
+/// most, and a run-up so that the gain is already settled at its left edge.
+pub const PER_SECOND: f64 = 4000.0;
+pub const SHOWN_SECONDS: f64 = 12.0;
+pub const RUN_UP_SECONDS: f64 = 1.5;
+pub const LENGTH: usize = (PER_SECOND * (SHOWN_SECONDS + RUN_UP_SECONDS)) as usize;
 
-/// One slice of sound, both channels together.
+/// One step of the input, both channels together.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Slice {
-    /// Lowest and highest sample that went in, then that came out.
-    pub input: [f32; 2],
-    pub output: [f32; 2],
-    /// Mean square of what went in and of what came out.
-    pub input_power: f32,
-    pub output_power: f32,
-    /// The deepest gain reduction, in decibels (zero or less).
-    pub reduction_db: f32,
-    /// The most gain given to a valley, in decibels (zero or more).
-    pub lift_db: f32,
+pub struct Step {
+    /// Lowest and highest sample.
+    pub low: f32,
+    pub high: f32,
+    /// Mean square of the samples.
+    pub power: f32,
+    /// What the detector hears of it: its peak and its mean square.
+    pub heard: f32,
+    pub heard_power: f32,
 }
 
-const FIELDS: usize = 8;
+const FIELDS: usize = 5;
 
 pub struct Scope {
     cells: Vec<[AtomicF32; FIELDS]>,
-    /// How many slices were written since the start.
+    /// How many steps were written since the start.
     written: AtomicU64,
 }
 
@@ -43,178 +44,196 @@ impl Default for Scope {
 }
 
 impl Scope {
-    fn push(&self, slice: &Slice) {
+    fn push(&self, step: &Step) {
         let written = self.written.load(Ordering::Relaxed);
-        let values = [
-            slice.input[0],
-            slice.input[1],
-            slice.output[0],
-            slice.output[1],
-            slice.input_power,
-            slice.output_power,
-            slice.reduction_db,
-            slice.lift_db,
-        ];
+        let values = [step.low, step.high, step.power, step.heard, step.heard_power];
         for (cell, value) in self.cells[written as usize % LENGTH].iter().zip(values) {
             cell.store(value, Ordering::Relaxed);
         }
         self.written.store(written + 1, Ordering::Release);
     }
 
-    /// Copies the last `count` slices into `into`, oldest first; those from before the start are
-    /// silent. Returns how many slices were written in all.
-    pub fn read(&self, count: usize, into: &mut Vec<Slice>) -> u64 {
+    /// Copies the last `count` steps into `into`, oldest first; those from before the start are
+    /// silent. Returns how many steps were written in all.
+    pub fn read(&self, count: usize, into: &mut Vec<Step>) -> u64 {
         let count = count.min(LENGTH);
         let written = self.written.load(Ordering::Acquire);
         into.clear();
         for back in (1..=count as u64).rev() {
             if back > written {
-                into.push(Slice::default());
+                into.push(Step::default());
                 continue;
             }
             let cell = &self.cells[(written - back) as usize % LENGTH];
             let value = |index: usize| cell[index].load(Ordering::Relaxed);
-            into.push(Slice {
-                input: [value(0), value(1)],
-                output: [value(2), value(3)],
-                input_power: value(4),
-                output_power: value(5),
-                reduction_db: value(6),
-                lift_db: value(7),
+            into.push(Step {
+                low: value(0),
+                high: value(1),
+                power: value(2),
+                heard: value(3),
+                heard_power: value(4),
             });
         }
         written
     }
 }
 
-/// Gathers the samples of the audio thread into slices.
+/// Gathers the samples of the audio thread into steps.
 pub struct Collector {
-    /// Samples per slice, and how far the current one is.
-    per_slice: f64,
+    /// Samples per step, and how far the current one is.
+    per_step: f64,
     filled: f64,
     samples: u32,
-    slice: Slice,
+    step: Step,
 }
 
 impl Collector {
     pub fn new(sample_rate: f64) -> Self {
         Self {
-            per_slice: sample_rate / PER_SECOND,
+            per_step: sample_rate / PER_SECOND,
             filled: 0.0,
             samples: 0,
-            slice: Slice::default(),
+            step: Step::default(),
         }
     }
 
     pub fn add(&mut self, frame: &Frame, scope: &Scope) {
-        let slice = &mut self.slice;
+        let step = &mut self.step;
         if self.samples == 0 {
-            *slice = Slice {
-                input: [f32::MAX, f32::MIN],
-                output: [f32::MAX, f32::MIN],
-                ..Slice::default()
+            *step = Step {
+                low: f32::MAX,
+                high: f32::MIN,
+                ..Step::default()
             };
         }
-        for track in 0..2 {
-            slice.input = [
-                slice.input[0].min(frame.dry[track]),
-                slice.input[1].max(frame.dry[track]),
-            ];
-            slice.output = [
-                slice.output[0].min(frame.out[track]),
-                slice.output[1].max(frame.out[track]),
-            ];
-            slice.input_power += frame.dry[track] * frame.dry[track];
-            slice.output_power += frame.out[track] * frame.out[track];
+        for sample in frame.input {
+            step.low = step.low.min(sample);
+            step.high = step.high.max(sample);
+            step.power += sample * sample;
         }
-        slice.reduction_db = slice.reduction_db.min(frame.reduction_db);
-        slice.lift_db = slice.lift_db.max(frame.reduction_db);
+        step.heard = step.heard.max(frame.heard);
+        step.heard_power += frame.heard * frame.heard;
         self.samples += 1;
         self.filled += 1.0;
-        if self.filled >= self.per_slice {
-            // A slice does not last a whole number of samples: what is over goes to the next one.
-            self.filled -= self.per_slice;
-            let count = (2 * self.samples) as f32;
-            slice.input_power /= count;
-            slice.output_power /= count;
-            scope.push(slice);
+        if self.filled >= self.per_step {
+            // A step does not last a whole number of samples: what is over goes to the next one.
+            self.filled -= self.per_step;
+            step.power /= (2 * self.samples) as f32;
+            step.heard_power /= self.samples as f32;
+            scope.push(step);
             self.samples = 0;
         }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// One step of the picture: what went in and what the compressor makes of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Slice {
+    /// Lowest and highest sample that went in, then that comes out.
+    pub input: [f32; 2],
+    pub output: [f32; 2],
+    /// Mean square of what went in and of what comes out.
+    pub input_power: f32,
+    pub output_power: f32,
+    /// The gain reduction, in decibels (zero or less).
+    pub reduction_db: f32,
+    /// The gain given to a valley, in decibels (zero or more).
+    pub lift_db: f32,
+}
 
-    fn frame(dry: f32, out: f32, reduction_db: f32) -> Frame {
-        Frame {
-            dry: [dry, dry],
-            out: [out, out],
-            reduction_db,
-            level_db: 0.0,
-        }
-    }
+/// What the compressor does to a trace with the controls as they are: what the scope draws. It is
+/// worked out again from the start whenever a control or the trace itself changes, and only
+/// carried on by the new steps while the sound scrolls under the same controls.
+#[derive(Default)]
+pub struct Picture {
+    /// Oldest first, the run-up left out.
+    pub slices: Vec<Slice>,
+    detector: Detector,
+    gain: f64,
+    /// What `slices` was worked out for: the controls, the count of steps written when the trace
+    /// was read, and its length.
+    settings: Option<Settings>,
+    written: u64,
+    length: usize,
+}
 
-    #[test]
-    fn a_slice_keeps_the_extremes_the_power_and_the_deepest_reduction() {
-        let scope = Scope::default();
-        let mut collector = Collector::new(960.0);
-        for (dry, out, reduction) in [
-            (0.5, 0.25, -6.0),
-            (-1.0, -0.5, -3.0),
-            (0.0, 0.0, 0.0),
-            (0.5, 0.25, -1.0),
-        ] {
-            collector.add(&frame(dry, out, reduction), &scope);
-        }
-        let mut slices = Vec::new();
-        assert_eq!(scope.read(1, &mut slices), 1);
-        assert_eq!(
-            slices,
-            [Slice {
-                input: [-1.0, 0.5],
-                output: [-0.5, 0.25],
-                input_power: 0.375,
-                output_power: 0.09375,
-                reduction_db: -6.0,
-                lift_db: 0.0,
-            }]
-        );
-    }
+impl Picture {
+    /// Brings the picture up to date. `trace` is what [`Scope::read`] gave, `written` what it
+    /// returned; the first `run_up` steps only settle the gain.
+    pub fn update(&mut self, settings: &Settings, trace: &[Step], written: u64, run_up: usize) {
+        let run_up = run_up.min(trace.len());
+        let shown = trace.len() - run_up;
+        let new = written.saturating_sub(self.written);
+        let carried_on = self.settings.as_ref() == Some(settings)
+            && self.length == trace.len()
+            && self.slices.len() == shown
+            && written >= self.written
+            && new <= shown as u64;
+        let from = if carried_on {
+            // The same controls over a trace that moved on: the oldest slices go, the new steps
+            // are worked out from where the gain was.
+            let new = new as usize;
+            self.slices.drain(..new);
+            trace.len() - new
+        } else {
+            self.slices.clear();
+            self.detector = Detector::default();
+            self.gain = 1.0;
+            0
+        };
+        self.settings = Some(*settings);
+        self.written = written;
+        self.length = trace.len();
 
-    #[test]
-    fn the_slices_keep_time_at_any_sample_rate() {
-        for rate in [44_100.0, 48_000.0, 96_000.0] {
-            let scope = Scope::default();
-            let mut collector = Collector::new(rate);
-            for _ in 0..(rate as usize * 3) {
-                collector.add(&frame(0.1, 0.1, 0.0), &scope);
+        let law = Law::new(settings, PER_SECOND);
+        let makeup = 10f64.powf(settings.makeup_db / 20.0);
+        let mix = settings.mix.clamp(0.0, 1.0);
+        // The look-ahead: the sound comes this many steps after the gain that was worked out from
+        // it. A compressor that listens to its own output cannot look ahead.
+        let delay = if law.feedback {
+            0
+        } else {
+            (settings.lookahead_ms.max(0.0) * 0.001 * PER_SECOND).round() as usize
+        };
+        for (index, step) in trace.iter().enumerate().skip(from) {
+            // Listening to its own output, the detector hears the input at the gain it has just
+            // set.
+            let heard = if law.feedback { self.gain } else { 1.0 };
+            let (gain_db, _) =
+                self.detector
+                    .step(&law, step.heard as f64 * heard, step.heard_power as f64 * heard * heard);
+            self.gain = 10f64.powf(gain_db / 20.0);
+            if index < run_up {
+                continue;
             }
-            let mut slices = Vec::new();
-            let written = scope.read(4, &mut slices);
-            assert!((written as f64 - 3.0 * PER_SECOND).abs() <= 1.0, "{rate}: {written}");
+            let sound = if index >= delay {
+                trace[index - delay]
+            } else {
+                Step::default()
+            };
+            let factor = if settings.delta {
+                1.0 - self.gain
+            } else {
+                1.0 + (self.gain * makeup - 1.0) * mix
+            } as f32;
+            let ends = [sound.low * factor, sound.high * factor];
+            self.slices.push(Slice {
+                input: [sound.low, sound.high],
+                output: [ends[0].min(ends[1]), ends[0].max(ends[1])],
+                input_power: sound.power,
+                output_power: sound.power * factor * factor,
+                reduction_db: gain_db.min(0.0) as f32,
+                lift_db: gain_db.max(0.0) as f32,
+            });
         }
     }
+}
 
-    #[test]
-    fn the_last_slices_come_oldest_first_and_the_ring_turns_over() {
-        let scope = Scope::default();
-        let mut collector = Collector::new(PER_SECOND);
-        let mut slices = Vec::new();
-        collector.add(&frame(0.5, 0.5, 0.0), &scope);
-        scope.read(3, &mut slices);
-        assert_eq!(slices[0], Slice::default());
-        assert_eq!(slices[2].input, [0.5, 0.5]);
-        for index in 0..LENGTH + 5 {
-            collector.add(&frame(index as f32, 0.0, 0.0), &scope);
-        }
-        scope.read(2, &mut slices);
-        assert_eq!(slices[0].input[1], (LENGTH + 3) as f32);
-        assert_eq!(slices[1].input[1], (LENGTH + 4) as f32);
-        scope.read(LENGTH * 2, &mut slices);
-        assert_eq!(slices.len(), LENGTH);
-    }
+/// The whole picture of a trace at once.
+pub fn simulate(settings: &Settings, trace: &[Step], run_up: usize, into: &mut Vec<Slice>) {
+    let mut picture = Picture::default();
+    picture.update(settings, trace, 0, run_up);
+    *into = picture.slices;
 }
 
 /// What a stretch of sound measures, for the figures beside the scope. Levels in decibels.
@@ -271,6 +290,232 @@ impl Stats {
             deepest_reduction: deepest,
             working: reduced as f32 / slices.len() as f32,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compress::{Compressor, Style};
+
+    fn frame(sample: f32) -> Frame {
+        Frame {
+            input: [sample, sample],
+            heard: sample.abs(),
+            ..Frame::default()
+        }
+    }
+
+    #[test]
+    fn a_step_keeps_the_extremes_and_the_power() {
+        let scope = Scope::default();
+        let mut collector = Collector::new(4.0 * PER_SECOND);
+        for sample in [0.5, -1.0, 0.0, 0.5] {
+            collector.add(&frame(sample), &scope);
+        }
+        let mut steps = Vec::new();
+        assert_eq!(scope.read(1, &mut steps), 1);
+        assert_eq!(
+            steps,
+            [Step {
+                low: -1.0,
+                high: 0.5,
+                power: 0.375,
+                heard: 1.0,
+                heard_power: 0.375,
+            }]
+        );
+    }
+
+    #[test]
+    fn the_steps_keep_time_at_any_sample_rate() {
+        for rate in [44_100.0, 48_000.0, 96_000.0] {
+            let scope = Scope::default();
+            let mut collector = Collector::new(rate);
+            for _ in 0..(rate as usize * 3) {
+                collector.add(&frame(0.1), &scope);
+            }
+            let mut steps = Vec::new();
+            let written = scope.read(4, &mut steps);
+            assert!((written as f64 - 3.0 * PER_SECOND).abs() <= 1.0, "{rate}: {written}");
+        }
+    }
+
+    #[test]
+    fn the_last_steps_come_oldest_first_and_the_ring_turns_over() {
+        let scope = Scope::default();
+        let mut collector = Collector::new(PER_SECOND);
+        let mut steps = Vec::new();
+        collector.add(&frame(0.5), &scope);
+        scope.read(3, &mut steps);
+        assert_eq!(steps[0], Step::default());
+        assert_eq!(steps[2].high, 0.5);
+        for index in 0..LENGTH + 5 {
+            collector.add(&frame(index as f32), &scope);
+        }
+        scope.read(2, &mut steps);
+        assert_eq!(steps[0].high, (LENGTH + 3) as f32);
+        assert_eq!(steps[1].high, (LENGTH + 4) as f32);
+        scope.read(LENGTH * 2, &mut steps);
+        assert_eq!(steps.len(), LENGTH);
+    }
+
+    /// Bursts of a tone at uneven levels, a second and a half of them.
+    fn bursts() -> Vec<f32> {
+        (0..72_000)
+            .map(|n| {
+                let time = n as f64 / 48_000.0;
+                let since = time % 0.25;
+                let level = [0.9, 0.3, 0.6, 0.15][(time / 0.25) as usize % 4];
+                (level * (-since * 9.0).exp() * (std::f64::consts::TAU * 220.0 * time).sin()) as f32
+            })
+            .collect()
+    }
+
+    /// The trace of a signal and what the compressor really made of it, step by step: the deepest
+    /// gain and the highest output sample.
+    fn through(settings: &Settings, input: &[f32]) -> (Vec<Step>, Vec<(f32, f32)>) {
+        let scope = Scope::default();
+        let mut collector = Collector::new(48_000.0);
+        let mut compressor = Compressor::new(48_000.0);
+        compressor.reset();
+        let mut output = input.to_vec();
+        let mut real = vec![(0f32, 0f32); input.len() / 12];
+        let mut index = 0;
+        compressor.process(settings, &mut [&mut output[..]], |frame| {
+            collector.add(frame, &scope);
+            let slot = &mut real[index / 12];
+            *slot = (slot.0.min(frame.reduction_db), slot.1.max(frame.out[0].abs()));
+            index += 1;
+        });
+        let mut trace = Vec::new();
+        scope.read(real.len(), &mut trace);
+        (trace, real)
+    }
+
+    #[test]
+    fn the_picture_shows_what_the_compressor_does() {
+        let input = bursts();
+        for style in [Style::Clean, Style::Velvet, Style::Vintage] {
+            for (attack_ms, release_ms, lookahead_ms) in [(10.0, 150.0, 0.0), (1.0, 40.0, 0.0), (30.0, 400.0, 5.0)] {
+                let settings = Settings {
+                    style,
+                    threshold_db: -24.0,
+                    ratio: 4.0,
+                    attack_ms,
+                    release_ms,
+                    lookahead_ms,
+                    makeup_db: 3.0,
+                    sidechain_hz: 150.0,
+                    ..Settings::default()
+                };
+                let (trace, real) = through(&settings, &input);
+                let mut picture = Vec::new();
+                simulate(&settings, &trace, 0, &mut picture);
+                assert_eq!(picture.len(), real.len());
+                // After the first quarter of a second, the gain agrees to about half a decibel
+                // on the whole. At the worst moment it is further off: a step of the picture lasts
+                // several samples, a very short attack moves the gain within one, and a compressor
+                // that listens to its own output through the detector filter does not hear a hit
+                // start quite as the picture works it out.
+                let mut worst = (0f32, 0f32);
+                let mut total = 0f32;
+                for (slice, &(gain, peak)) in picture.iter().zip(&real).skip(1000) {
+                    let off = (slice.reduction_db - gain).abs();
+                    total += off;
+                    worst.0 = worst.0.max(off);
+                    let shown = slice.output[1].max(-slice.output[0]);
+                    worst.1 = worst.1.max((shown - peak).abs());
+                }
+                let mean = total / (picture.len() - 1000) as f32;
+                let context = format!(
+                    "{style:?} {attack_ms} {release_ms}: mean {mean} dB, worst {} dB",
+                    worst.0
+                );
+                assert!(mean < 0.6, "{context}");
+                assert!(worst.0 < if style == Style::Vintage { 6.0 } else { 2.5 }, "{context}");
+                assert!(
+                    worst.1 < if style == Style::Vintage { 0.25 } else { 0.12 },
+                    "{context}: {}",
+                    worst.1
+                );
+                assert!(picture.iter().any(|slice| slice.reduction_db < -6.0));
+            }
+        }
+    }
+
+    #[test]
+    fn the_picture_follows_the_controls_on_the_same_trace() {
+        let (trace, _) = through(&Settings::default(), &bursts());
+        let mut picture = Vec::new();
+        let peak = |picture: &[Slice]| picture.iter().fold(0f32, |peak, slice| peak.max(slice.output[1]));
+        let deepest = |picture: &[Slice]| picture.iter().fold(0f32, |low, slice| low.min(slice.reduction_db));
+        let base = Settings {
+            threshold_db: -20.0,
+            ..Settings::default()
+        };
+        simulate(&base, &trace, 0, &mut picture);
+        let (plain_peak, plain_deepest) = (peak(&picture), deepest(&picture));
+        // A lower threshold takes more off; a faster attack catches more of the peaks.
+        simulate(
+            &Settings {
+                threshold_db: -40.0,
+                ..base
+            },
+            &trace,
+            0,
+            &mut picture,
+        );
+        assert!(deepest(&picture) < plain_deepest - 6.0);
+        simulate(&Settings { attack_ms: 0.1, ..base }, &trace, 0, &mut picture);
+        assert!(peak(&picture) < plain_peak * 0.8);
+        // The gain raises the whole wave, the blend brings the untouched one back.
+        simulate(&Settings { makeup_db: 6.0, ..base }, &trace, 0, &mut picture);
+        assert!((peak(&picture) / plain_peak - 1.995).abs() < 0.01);
+        simulate(&Settings { mix: 0.0, ..base }, &trace, 0, &mut picture);
+        assert!(picture.iter().all(|slice| slice.input == slice.output));
+        // A longer release keeps the gain down between the hits.
+        let resting = |picture: &[Slice]| picture[1900].reduction_db;
+        simulate(
+            &Settings {
+                release_ms: 30.0,
+                ..base
+            },
+            &trace,
+            0,
+            &mut picture,
+        );
+        let short = resting(&picture);
+        simulate(
+            &Settings {
+                release_ms: 1500.0,
+                ..base
+            },
+            &trace,
+            0,
+            &mut picture,
+        );
+        assert!(resting(&picture) < short - 2.0, "{} {short}", resting(&picture));
+        // Carried on step by step while the sound scrolls, the picture is the same as worked out
+        // at once; a control that moves starts it again.
+        let mut scrolling = Picture::default();
+        let window = 2000;
+        for end in (window..trace.len()).step_by(37) {
+            scrolling.update(&base, &trace[end - window..end], end as u64, 400);
+        }
+        let end = (window..trace.len()).step_by(37).last().unwrap();
+        simulate(&base, &trace[..end], end - window + 400, &mut picture);
+        assert_eq!(scrolling.slices.len(), picture.len());
+        for (carried, whole) in scrolling.slices.iter().zip(&picture) {
+            assert!((carried.reduction_db - whole.reduction_db).abs() < 0.05);
+        }
+        let louder = Settings { makeup_db: 6.0, ..base };
+        scrolling.update(&louder, &trace[end - window..end], end as u64, 400);
+        simulate(&louder, &trace[end - window..end], 400, &mut picture);
+        assert_eq!(scrolling.slices, picture);
+        // The run-up is worked through but not shown.
+        simulate(&base, &trace, 1000, &mut picture);
+        assert_eq!(picture.len(), trace.len() - 1000);
     }
 }
 

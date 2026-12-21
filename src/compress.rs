@@ -145,9 +145,13 @@ impl HighPass {
     }
 }
 
-/// What one sample went through, for the display.
+/// What one sample went through, for the meters and the display.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Frame {
+    /// The input as it came, and what the detector would hear of it (the louder channel, the lows
+    /// left out if asked), whatever the style.
+    pub input: [f32; 2],
+    pub heard: f32,
     /// The input, delayed by the look-ahead: in step with `out`.
     pub dry: [f32; 2],
     pub out: [f32; 2],
@@ -158,15 +162,121 @@ pub struct Frame {
     pub level_db: f32,
 }
 
-pub struct Compressor {
-    sample_rate: f64,
-    filters: [HighPass; 2],
-    filter_hz: f64,
+/// The controls as the detector uses them, at the rate it is run at: the sample rate for the
+/// sound, a few thousand steps per second for the display, which works out the same gain from a
+/// trace of the input.
+#[derive(Clone, Copy, Debug)]
+pub struct Law {
+    pub feedback: bool,
+    average: bool,
+    velvet: bool,
+    slope: f64,
+    attack: f64,
+    release: f64,
+    slow_attack: f64,
+    slow_release: f64,
+    rms: f64,
+    hold: u32,
+    threshold_db: f64,
+    knee_db: f64,
+    range_db: f64,
+    lift_db: f64,
+}
+
+impl Law {
+    pub fn new(settings: &Settings, rate: f64) -> Self {
+        let feedback = settings.style == Style::Vintage;
+        let ratio = settings.ratio.max(1.0);
+        // A loop that reacts faster than it can hear itself would flutter.
+        let attack_ms = if feedback {
+            settings.attack_ms.max(0.5)
+        } else {
+            settings.attack_ms
+        };
+        Self {
+            feedback,
+            average: settings.style != Style::Clean,
+            velvet: settings.style == Style::Velvet,
+            // Listening to its own output, the compressor needs a steeper slope for the same ratio.
+            slope: if feedback { -(ratio - 1.0) } else { 1.0 / ratio - 1.0 },
+            attack: glide(attack_ms, rate),
+            release: glide(settings.release_ms, rate),
+            slow_attack: glide(attack_ms * 4.0 + 5.0, rate),
+            slow_release: glide(settings.release_ms * 6.0, rate),
+            rms: glide(RMS_MS, rate),
+            hold: (settings.hold_ms.max(0.0) * 0.001 * rate) as u32,
+            threshold_db: settings.threshold_db,
+            knee_db: settings.knee_db,
+            range_db: settings.range_db,
+            lift_db: settings.lift_db,
+        }
+    }
+}
+
+/// The part of the compressor that decides the gain: level, curve, attack, hold and release.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Detector {
     mean_square: f64,
     /// Gain in decibels: the one that follows the controls, and the slow one of [`Style::Velvet`].
     gain_db: f64,
     slow_db: f64,
     hold: u32,
+}
+
+impl Detector {
+    /// One step: `peak` is the highest level heard during it and `square` its mean square (for a
+    /// single sample, the square of the peak). Returns the gain and the level read, in decibels.
+    pub fn step(&mut self, law: &Law, peak: f64, square: f64) -> (f64, f64) {
+        // The average level is always kept: the lift needs it, a wave goes through zero twice a
+        // cycle and is no valley for that.
+        self.mean_square = square + (self.mean_square - square) * law.rms + 1e-30;
+        let average_db = (10.0 * self.mean_square.log10() + RMS_TO_PEAK_DB).max(FLOOR_DB);
+        let level_db = if law.average {
+            average_db
+        } else {
+            (20.0 * peak.max(1e-12).log10()).max(FLOOR_DB)
+        };
+
+        let down = curve(level_db, law.threshold_db, law.knee_db, law.slope, law.range_db);
+        let target = down + lift(average_db, law.threshold_db, law.knee_db, law.lift_db);
+        if target < self.gain_db {
+            self.gain_db = target + (self.gain_db - target) * law.attack;
+            self.hold = law.hold;
+        } else if self.hold > 0 {
+            self.hold -= 1;
+        } else {
+            self.gain_db = target + (self.gain_db - target) * law.release;
+        }
+        // Arrived: no endless tail of ever smaller numbers.
+        if (self.gain_db - target).abs() < 1e-7 {
+            self.gain_db = target;
+        }
+        let mut gain_db = self.gain_db;
+        if law.velvet {
+            let half = down * 0.5;
+            let coefficient = if half < self.slow_db {
+                law.slow_attack
+            } else {
+                law.slow_release
+            };
+            self.slow_db = half + (self.slow_db - half) * coefficient;
+            if self.slow_db > -1e-7 {
+                self.slow_db = 0.0;
+            }
+            gain_db = gain_db.min(self.slow_db);
+        }
+        (gain_db, level_db)
+    }
+}
+
+pub struct Compressor {
+    sample_rate: f64,
+    /// The detector filter of each channel, and a second pair that hears the input when the first
+    /// is busy with the output ([`Style::Vintage`]), for the display.
+    filters: [HighPass; 2],
+    input_filters: [HighPass; 2],
+    filter_hz: f64,
+    detector: Detector,
     /// The last samples that came out, before make-up gain: what [`Style::Vintage`] listens to.
     fed_back: [f64; 2],
     delay: [Vec<f32>; 2],
@@ -181,11 +291,9 @@ impl Compressor {
         Self {
             sample_rate,
             filters: [HighPass::default(); 2],
+            input_filters: [HighPass::default(); 2],
             filter_hz: 0.0,
-            mean_square: 0.0,
-            gain_db: 0.0,
-            slow_db: 0.0,
-            hold: 0,
+            detector: Detector::default(),
             fed_back: [0.0; 2],
             delay: [vec![0.0; length], vec![0.0; length]],
             write: 0,
@@ -195,13 +303,10 @@ impl Compressor {
     }
 
     pub fn reset(&mut self) {
-        for filter in &mut self.filters {
+        for filter in self.filters.iter_mut().chain(&mut self.input_filters) {
             filter.z = [0.0; 2];
         }
-        self.mean_square = 0.0;
-        self.gain_db = 0.0;
-        self.slow_db = 0.0;
-        self.hold = 0;
+        self.detector = Detector::default();
         self.fed_back = [0.0; 2];
         for line in &mut self.delay {
             line.fill(0.0);
@@ -212,12 +317,16 @@ impl Compressor {
 
     /// Delay of the output, in samples, for these settings.
     pub fn latency(&self, settings: &Settings) -> usize {
+        // A compressor that listens to its own output cannot look ahead: no use delaying it.
+        if settings.style == Style::Vintage {
+            return 0;
+        }
         let samples = (settings.lookahead_ms.clamp(0.0, MAX_LOOKAHEAD_MS) * 0.001 * self.sample_rate).round();
         (samples as usize).min(self.delay[0].len() - 1)
     }
 
     /// Compresses a block in place. `channels` holds one or two channels of the same length;
-    /// `each` is given every sample for the display.
+    /// `each` is given every sample for the meters and the display.
     pub fn process(&mut self, settings: &Settings, channels: &mut [&mut [f32]], mut each: impl FnMut(&Frame)) {
         let count = channels.len().min(2);
         if count == 0 {
@@ -228,32 +337,15 @@ impl Compressor {
 
         let filtered = settings.sidechain_hz > 20.5;
         if filtered && settings.sidechain_hz != self.filter_hz {
-            for filter in &mut self.filters {
+            for filter in self.filters.iter_mut().chain(&mut self.input_filters) {
                 filter.set(settings.sidechain_hz, rate);
             }
         }
         self.filter_hz = settings.sidechain_hz;
 
-        let feedback = settings.style == Style::Vintage;
-        let average = settings.style != Style::Clean;
-        let ratio = settings.ratio.max(1.0);
-        // Listening to its own output, the compressor needs a steeper slope for the same ratio.
-        let slope = if feedback { -(ratio - 1.0) } else { 1.0 / ratio - 1.0 };
-        // A loop that reacts faster than it can hear itself would flutter.
-        let attack_ms = if feedback {
-            settings.attack_ms.max(0.5)
-        } else {
-            settings.attack_ms
-        };
-        let attack = glide(attack_ms, rate);
-        let release = glide(settings.release_ms, rate);
-        let slow_attack = glide(attack_ms * 4.0 + 5.0, rate);
-        let slow_release = glide(settings.release_ms * 6.0, rate);
-        let rms = glide(RMS_MS, rate);
-        let hold = (settings.hold_ms.max(0.0) * 0.001 * rate) as u32;
+        let law = Law::new(settings, rate);
         let delay = self.latency(settings);
         let size = self.delay[0].len();
-
         let makeup_target = 10f64.powf(settings.makeup_db / 20.0);
         let mix_target = settings.mix.clamp(0.0, 1.0);
         if self.makeup.is_nan() {
@@ -275,60 +367,25 @@ impl Compressor {
 
             // The detector: the louder channel, the lows left out if asked.
             let mut peak = 0.0f64;
+            let mut input_peak = 0.0f64;
             for track in 0..count {
-                let heard = if feedback {
-                    self.fed_back[track]
-                } else {
-                    input[track] as f64
-                };
+                let sample = input[track] as f64;
+                let heard = if law.feedback { self.fed_back[track] } else { sample };
                 let heard = if filtered {
                     self.filters[track].process(heard)
                 } else {
                     heard
                 };
                 peak = peak.max(heard.abs());
+                input_peak = input_peak.max(if !law.feedback {
+                    heard.abs()
+                } else if filtered {
+                    self.input_filters[track].process(sample).abs()
+                } else {
+                    sample.abs()
+                });
             }
-            // The average level is always kept: the lift needs it, a wave goes through zero twice
-            // a cycle and is no valley for that.
-            self.mean_square = peak * peak + (self.mean_square - peak * peak) * rms + 1e-30;
-            let average_db = (10.0 * self.mean_square.log10() + RMS_TO_PEAK_DB).max(FLOOR_DB);
-            let level_db = if average {
-                average_db
-            } else {
-                (20.0 * peak.max(1e-12).log10()).max(FLOOR_DB)
-            };
-
-            // Attack, hold, release.
-            let down = curve(
-                level_db,
-                settings.threshold_db,
-                settings.knee_db,
-                slope,
-                settings.range_db,
-            );
-            let target = down + lift(average_db, settings.threshold_db, settings.knee_db, settings.lift_db);
-            if target < self.gain_db {
-                self.gain_db = target + (self.gain_db - target) * attack;
-                self.hold = hold;
-            } else if self.hold > 0 {
-                self.hold -= 1;
-            } else {
-                self.gain_db = target + (self.gain_db - target) * release;
-            }
-            // Arrived: no endless tail of ever smaller numbers.
-            if (self.gain_db - target).abs() < 1e-7 {
-                self.gain_db = target;
-            }
-            let mut gain_db = self.gain_db;
-            if settings.style == Style::Velvet {
-                let half = down * 0.5;
-                let coefficient = if half < self.slow_db { slow_attack } else { slow_release };
-                self.slow_db = half + (self.slow_db - half) * coefficient;
-                if self.slow_db > -1e-7 {
-                    self.slow_db = 0.0;
-                }
-                gain_db = gain_db.min(self.slow_db);
-            }
+            let (gain_db, level_db) = self.detector.step(&law, peak, peak * peak);
             let gain = 10f64.powf(gain_db / 20.0);
 
             self.makeup = makeup_target + (self.makeup - makeup_target) * smooth;
@@ -340,6 +397,8 @@ impl Compressor {
             // The sound itself, later by the look-ahead: the gain is already down when a peak comes.
             let read = (self.write + size - delay) % size;
             let mut frame = Frame {
+                input,
+                heard: input_peak as f32,
                 reduction_db: gain_db as f32,
                 level_db: level_db as f32,
                 ..Frame::default()

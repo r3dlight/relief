@@ -4,7 +4,7 @@
 use crate::compress::{self, Settings};
 use crate::goals::{Goal, GOALS};
 use crate::i18n::{Lang, Strings};
-use crate::scope::{Scope, Slice, Stats, PER_SECOND};
+use crate::scope::{Picture, Scope, Slice, Stats, Step, PER_SECOND, RUN_UP_SECONDS};
 use crate::{Meters, ReliefParams, StyleParam, SyncParam};
 use nih_plug::prelude::{Editor, Enum, EnumParam, Param, ParamSetter};
 use nih_plug_egui::create_egui_editor;
@@ -57,8 +57,12 @@ struct State {
     meters: Arc<Meters>,
     scope: Arc<Scope>,
     text: &'static Strings,
-    /// What the scope shows, oldest first; kept as it is while frozen.
-    slices: Vec<Slice>,
+    /// The input the scope works from, oldest first, with its run-up; kept as it is while frozen.
+    trace: Vec<Step>,
+    /// How many steps had been written when it was read.
+    written: u64,
+    /// What the compressor makes of it with the controls as they are now: what the scope shows.
+    picture: Picture,
     frozen: bool,
     stats: Option<Stats>,
     measured: f64,
@@ -126,7 +130,9 @@ pub fn create(params: Arc<ReliefParams>, meters: Arc<Meters>, scope: Arc<Scope>)
             meters,
             scope,
             text: Lang::system().strings(),
-            slices: Vec::new(),
+            trace: Vec::new(),
+            written: 0,
+            picture: Picture::default(),
             frozen: false,
             stats: None,
             measured: f64::MIN,
@@ -145,13 +151,18 @@ pub fn create(params: Arc<ReliefParams>, meters: Arc<Meters>, scope: Arc<Scope>)
         move |ctx, setter, state| {
             let now = ctx.input(|input| input.time);
             state.text = Lang::from_setting(&state.params.language.read()).strings();
+            let run_up = (RUN_UP_SECONDS * PER_SECOND) as usize;
             if !state.frozen {
-                let count = (state.params.zoom.value().seconds() * PER_SECOND) as usize;
-                state.scope.read(count, &mut state.slices);
-                if now - state.measured >= STATS_EVERY {
-                    state.measured = now;
-                    state.stats = Stats::of(&state.slices);
-                }
+                let shown = (state.params.zoom.value().seconds() * PER_SECOND) as usize;
+                state.written = state.scope.read(shown + run_up, &mut state.trace);
+            }
+            // The picture is worked out from the input and the controls as they are: turning one
+            // redraws the whole wave at once, frozen or not.
+            let settings = state.params.settings(state.meters.bpm.load(Ordering::Relaxed));
+            state.picture.update(&settings, &state.trace, state.written, run_up);
+            if now - state.measured >= STATS_EVERY {
+                state.measured = now;
+                state.stats = Stats::of(&state.picture.slices);
             }
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(FACE))
@@ -452,7 +463,7 @@ fn draw_scope(ui: &mut egui::Ui, setter: &ParamSetter, state: &mut State, rect: 
     // The waves, a column of pixels at a time: what goes in behind, what comes out in front. Where
     // the grey shows above the blue, the compressor has taken it off.
     let columns = inner.width().floor().max(1.0) as usize;
-    let count = state.slices.len();
+    let count = state.picture.slices.len();
     let strip = inner.height() * 0.34;
     let mut waves = Mesh::default();
     let mut gains = Mesh::default();
@@ -467,7 +478,7 @@ fn draw_scope(ui: &mut egui::Ui, setter: &ParamSetter, state: &mut State, rect: 
                 output: [f32::MAX, f32::MIN],
                 ..Slice::default()
             };
-            for slice in &state.slices[from..to] {
+            for slice in &state.picture.slices[from..to] {
                 all.input = [all.input[0].min(slice.input[0]), all.input[1].max(slice.input[1])];
                 all.output = [all.output[0].min(slice.output[0]), all.output[1].max(slice.output[1])];
                 all.reduction_db = all.reduction_db.min(slice.reduction_db);
