@@ -1,0 +1,284 @@
+//! Interface texts, in French and in English.
+//!
+//! To add a language: a variant in [`Lang`], its code in `ALL`, `code()` and `strings()`, then a
+//! translated [`Strings`] constant. The compiler flags any missing text.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lang {
+    Fr,
+    En,
+}
+
+impl Lang {
+    pub const ALL: [Lang; 2] = [Lang::Fr, Lang::En];
+
+    /// Code saved with the plugin state and shown on the language button.
+    pub fn code(self) -> &'static str {
+        match self {
+            Lang::Fr => "fr",
+            Lang::En => "en",
+        }
+    }
+
+    pub fn strings(self) -> &'static Strings {
+        match self {
+            Lang::Fr => &FR,
+            Lang::En => &EN,
+        }
+    }
+
+    /// The next language, for the button that cycles through them.
+    pub fn next(self) -> Lang {
+        let index = Self::ALL.iter().position(|&lang| lang == self).unwrap_or(0);
+        Self::ALL[(index + 1) % Self::ALL.len()]
+    }
+
+    /// Recognises a code or a locale (`fr`, `fr_FR.UTF-8`, `en-GB`…).
+    pub fn from_locale(locale: &str) -> Option<Lang> {
+        let prefix = locale.get(..2)?.to_ascii_lowercase();
+        Self::ALL.into_iter().find(|lang| lang.code() == prefix)
+    }
+
+    /// System language from `LC_ALL`, `LC_MESSAGES` then `LANG`; English by default.
+    pub fn system() -> Lang {
+        ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .into_iter()
+            .filter_map(|name| std::env::var(name).ok())
+            .find(|value| !value.is_empty())
+            .and_then(|value| Self::from_locale(&value))
+            .unwrap_or(Lang::En)
+    }
+
+    /// The saved setting is empty until the user chooses: the system is followed.
+    pub fn from_setting(setting: &str) -> Lang {
+        Self::from_locale(setting).unwrap_or_else(Self::system)
+    }
+}
+
+pub struct Strings {
+    pub subtitle: &'static str,
+    /// Clean, velvet and vintage, then what each does.
+    pub styles: [&'static str; 3],
+    pub style_tips: [&'static str; 3],
+    pub goal: &'static str,
+    /// Names of [`crate::goals::GOALS`], in the same order, then what each is for.
+    pub goals: [&'static str; crate::goals::COUNT],
+    pub goal_tips: [&'static str; crate::goals::COUNT],
+    /// Added to the tip of a goal while no sound has been measured.
+    pub goal_no_sound: &'static str,
+    pub zoom_tip: &'static str,
+    pub scale_tip: &'static str,
+    pub freeze: &'static str,
+    pub freeze_tip: &'static str,
+    pub language_tip: &'static str,
+    pub threshold: &'static str,
+    pub threshold_tip: &'static str,
+    pub ratio: &'static str,
+    pub ratio_tip: &'static str,
+    pub knee: &'static str,
+    pub knee_tip: &'static str,
+    pub attack: &'static str,
+    pub attack_tip: &'static str,
+    pub release: &'static str,
+    pub release_tip: &'static str,
+    pub lift: &'static str,
+    pub lift_tip: &'static str,
+    pub makeup: &'static str,
+    pub makeup_tip: &'static str,
+    pub mix: &'static str,
+    pub mix_tip: &'static str,
+    pub hold: &'static str,
+    pub hold_tip: &'static str,
+    pub range: &'static str,
+    pub range_tip: &'static str,
+    pub lookahead: &'static str,
+    pub lookahead_tip: &'static str,
+    pub sidechain: &'static str,
+    pub sidechain_tip: &'static str,
+    /// Shown for the detector filter at the bottom of its scale.
+    pub off: &'static str,
+    pub sync: &'static str,
+    pub sync_free: &'static str,
+    pub sync_tip: &'static str,
+    pub delta: &'static str,
+    pub delta_tip: &'static str,
+    pub input: &'static str,
+    pub output: &'static str,
+    pub reduction: &'static str,
+    pub scope_tip: &'static str,
+    pub curve: &'static str,
+    pub curve_tip: &'static str,
+    pub crest: &'static str,
+    pub crest_tip: &'static str,
+    pub average: &'static str,
+    pub average_tip: &'static str,
+    pub peak: &'static str,
+    pub meters_tip: &'static str,
+    pub mean: &'static str,
+    pub deepest: &'static str,
+    pub working: &'static str,
+    pub reduction_tip: &'static str,
+    pub no_sound: &'static str,
+    pub hints: &'static str,
+}
+
+const FR: Strings = Strings {
+    subtitle: "compresseur à vue",
+    styles: ["Net", "Velours", "Vintage"],
+    style_tips: [
+        "Net : lit les crêtes de l'entrée et fait exactement ce que disent les réglages. Précis, pour dompter des pics ou donner du punch.",
+        "Velours : lit le niveau moyen. Après une réduction longue ou profonde, une partie est rendue lentement : le niveau ne pompe pas. Pour une voix, une basse.",
+        "Vintage : écoute sa propre sortie, comme les compresseurs anciens. L'attaque est plus ronde, la réduction se limite d'elle-même. Pour coller un groupe ou un mix.",
+    ],
+    goal: "BUT",
+    goals: ["Dompter les pics", "Égaliser une voix", "Punch", "Coller un bus", "Épaissir", "Limiter"],
+    goal_tips: [
+        "Ne rattrape que ce qui dépasse, vite, et relâche aussitôt. À l'écran : seuls les sommets gris dépassent de l'onde de sortie.",
+        "Travaille presque tout le temps, en douceur, pour que les mots faibles et forts se rapprochent. À l'écran : la réduction suit les phrases sans à-coups.",
+        "L'attaque lente laisse passer le coup, puis le corps du son est abaissé. À l'écran : le début de chaque frappe reste haut, la suite est tassée.",
+        "Taux bas, lent, quelques décibels : les pistes du groupe bougent ensemble. Les graves sont tenus hors de la détection.",
+        "Écrase fort et mélange sous le son d'origine, qui garde ses pics : les creux remontent, les sommets restent.",
+        "Rien ne dépasse le seuil ; l'anticipation voit venir les pics (elle retarde le son de 3 ms, l'hôte le compense).",
+    ],
+    goal_no_sound: "Faire jouer la piste d'abord : le seuil sera placé d'après le son mesuré.",
+    zoom_tip: "Durée affichée",
+    scale_tip: "Échelle de l'onde : en décibels, les sons faibles se voient ; linéaire, c'est l'onde telle que l'affiche un éditeur audio",
+    freeze: "Figer",
+    freeze_tip: "Arrête le défilement pour regarder de près ; le son continue",
+    language_tip: "Langue de l'interface",
+    threshold: "SEUIL",
+    threshold_tip: "Niveau au-dessus duquel le son est abaissé. Se règle aussi en glissant dans l'onde.",
+    ratio: "TAUX",
+    ratio_tip: "De combien ce qui dépasse le seuil est réduit : à 4:1, 4 dB au-dessus du seuil en donnent 1",
+    knee: "COUDE",
+    knee_tip: "Largeur de la zone, autour du seuil, où la compression s'installe progressivement. La bande claire à l'écran.",
+    attack: "ATTAQUE",
+    attack_tip: "Temps que met le gain à descendre. Courte : les pics sont rattrapés. Longue : le début des notes passe.",
+    release: "RELÂCHEMENT",
+    release_tip: "Temps que met le gain à remonter. Court : dense, risque de pompage. Long : plus lisse. Peut se caler sur le tempo, dessous.",
+    lift: "CREUX",
+    lift_tip: "Remonte ce qui est sous le seuil, jusqu'à cette valeur : les creux se comblent sans toucher aux pics. Le bruit de fond, très en dessous, n'est pas remonté.",
+    makeup: "GAIN",
+    makeup_tip: "Remonte le niveau après la compression",
+    mix: "MIX",
+    mix_tip: "Part du son compressé ; en dessous de 100 %, le son d'origine est mélangé (compression parallèle)",
+    hold: "MAINTIEN",
+    hold_tip: "Temps pendant lequel le gain reste en bas avant de remonter",
+    range: "PLAGE",
+    range_tip: "Réduction maximale : le gain ne descend jamais plus bas",
+    lookahead: "ANTICIPATION",
+    lookahead_tip: "Le gain descend avant l'arrivée du pic. Retarde le son d'autant ; l'hôte le compense.",
+    sidechain: "FILTRE DÉT.",
+    sidechain_tip: "Tient les graves hors de la détection : la grosse caisse ou la basse ne font plus baisser tout le reste",
+    off: "coupé",
+    sync: "RELÂCHEMENT AU TEMPO",
+    sync_free: "Libre",
+    sync_tip: "Le relâchement dure une note au tempo du projet : le gain est revenu quand arrive la suivante",
+    delta: "Écouter le retiré",
+    delta_tip: "Fait entendre ce que le compresseur enlève, au lieu de ce qu'il laisse",
+    input: "Entrée",
+    output: "Sortie",
+    reduction: "Réduction",
+    scope_tip: "Glisser de haut en bas pour poser le seuil dans l'onde",
+    curve: "COURBE",
+    curve_tip: "Niveau de sortie selon le niveau d'entrée ; le point suit le son",
+    crest: "Crête − moyenne",
+    crest_tip: "Écart entre les pics et le niveau moyen, avant › après : ce que la compression resserre",
+    average: "Niveau moyen",
+    average_tip: "Niveau moyen sur la durée affichée, avant › après",
+    peak: "crête",
+    meters_tip: "Crête : le plus haut échantillon, tenu 1,5 s. Moy. : niveau moyen sur 300 ms, comme un vumètre. Réduction : la plus forte tenue 1,5 s, puis celle de l'instant. Le trait blanc marque la valeur tenue.",
+    mean: "moy.",
+    deepest: "max",
+    working: "du temps",
+    reduction_tip: "Réduction moyenne quand le compresseur travaille, réduction la plus forte, et part du temps où il travaille",
+    no_sound: "en attente de son",
+    hints: "Glisser dans l'onde : seuil   ·   Ctrl + molette : taux   ·   Glisser un bouton : régler   ·   Maj : réglage fin   ·   Double-clic : valeur par défaut",
+};
+
+const EN: Strings = Strings {
+    subtitle: "compressor by sight",
+    styles: ["Clean", "Velvet", "Vintage"],
+    style_tips: [
+        "Clean: reads the peaks of the input and does exactly what the controls say. Precise, to tame peaks or add punch.",
+        "Velvet: reads the average level. After a long or deep reduction, part of it is given back slowly: the level does not pump. For a voice, a bass.",
+        "Vintage: listens to its own output, as old compressors did. The attack is rounder, the reduction limits itself. To glue a group or a mix.",
+    ],
+    goal: "GOAL",
+    goals: ["Tame the peaks", "Even out a voice", "Punch", "Glue a bus", "Thicken", "Limit"],
+    goal_tips: [
+        "Only catches what sticks out, quickly, and lets go at once. On screen: only the grey tops rise above the output wave.",
+        "Works most of the time, gently, so that soft and loud words come closer. On screen: the reduction follows the phrases without jerks.",
+        "The slow attack lets the hit through, then the body of the sound is pulled down. On screen: the start of each hit stays high, the rest is packed.",
+        "Low ratio, slow, a few decibels: the tracks of the group move together. The lows are kept out of the detector.",
+        "Crushes hard and blends under the untouched sound, which keeps its peaks: the valleys come up, the tops stay.",
+        "Nothing gets past the threshold; the look-ahead sees the peaks coming (it delays the sound by 3 ms, the host makes up for it).",
+    ],
+    goal_no_sound: "Play the track first: the threshold will be placed from the sound measured.",
+    zoom_tip: "Length shown",
+    scale_tip: "Scale of the wave: in decibels, quiet sound shows; linear, it is the wave as an audio editor draws it",
+    freeze: "Freeze",
+    freeze_tip: "Stops the scrolling for a close look; the sound goes on",
+    language_tip: "Interface language",
+    threshold: "THRESHOLD",
+    threshold_tip: "Level above which the sound is turned down. Also set by dragging in the wave.",
+    ratio: "RATIO",
+    ratio_tip: "By how much what is over the threshold is reduced: at 4:1, 4 dB over the threshold come out as 1",
+    knee: "KNEE",
+    knee_tip: "Width of the zone, around the threshold, where compression sets in gradually. The light band on screen.",
+    attack: "ATTACK",
+    attack_tip: "Time the gain takes to go down. Short: peaks are caught. Long: the start of the notes gets through.",
+    release: "RELEASE",
+    release_tip: "Time the gain takes to come back. Short: dense, may pump. Long: smoother. Can follow the tempo, below.",
+    lift: "VALLEYS",
+    lift_tip: "Raises what is under the threshold, by up to this much: the valleys fill in without touching the peaks. The noise floor, far below, is not raised.",
+    makeup: "GAIN",
+    makeup_tip: "Brings the level back up after the compression",
+    mix: "MIX",
+    mix_tip: "Share of compressed sound; under 100 %, the untouched sound is blended in (parallel compression)",
+    hold: "HOLD",
+    hold_tip: "Time the gain stays down before it comes back",
+    range: "RANGE",
+    range_tip: "Most reduction allowed: the gain never goes lower",
+    lookahead: "LOOK-AHEAD",
+    lookahead_tip: "The gain goes down before the peak arrives. Delays the sound by as much; the host makes up for it.",
+    sidechain: "DET. FILTER",
+    sidechain_tip: "Keeps the lows out of the detector: the kick or the bass no longer pull everything else down",
+    off: "off",
+    sync: "RELEASE AT THE TEMPO",
+    sync_free: "Free",
+    sync_tip: "The release lasts a note at the tempo of the project: the gain is back when the next one comes",
+    delta: "Hear what's cut",
+    delta_tip: "Plays what the compressor takes off, instead of what it leaves",
+    input: "Input",
+    output: "Output",
+    reduction: "Reduction",
+    scope_tip: "Drag up and down to set the threshold in the wave",
+    curve: "CURVE",
+    curve_tip: "Output level against input level; the dot follows the sound",
+    crest: "Peak − average",
+    crest_tip: "Gap between the peaks and the average level, before › after: what compression tightens",
+    average: "Average level",
+    average_tip: "Average level over the length shown, before › after",
+    peak: "peak",
+    meters_tip: "Peak: the highest sample, held 1.5 s. Mean: average level over 300 ms, as a VU meter reads. Reduction: the deepest held 1.5 s, then the one right now. The white mark is the held value.",
+    mean: "mean",
+    deepest: "max",
+    working: "of the time",
+    reduction_tip: "Mean reduction while the compressor works, deepest reduction, and share of the time it works",
+    no_sound: "waiting for sound",
+    hints: "Drag in the wave: threshold   ·   Ctrl + wheel: ratio   ·   Drag a knob: set   ·   Shift: fine   ·   Double-click: default",
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_locale_gives_its_language() {
+        assert_eq!(Lang::from_locale("fr_FR.UTF-8"), Some(Lang::Fr));
+        assert_eq!(Lang::from_locale("en-GB"), Some(Lang::En));
+        assert_eq!(Lang::from_locale("de_DE"), None);
+        assert_eq!(Lang::Fr.next(), Lang::En);
+    }
+}

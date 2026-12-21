@@ -1,0 +1,104 @@
+<img src="docs/logo.svg" alt="Relief" width="96">
+
+# Relief
+
+*[English](README.md) · Français*
+
+Un **compresseur qui montre ce qu'il fait**, en plugin CLAP et VST3 pour Linux. L'onde qui entre,
+celle qui sort et le gain retiré défilent ensemble ; le seuil et son coude sont dessinés dans l'onde
+et s'y règlent à la souris. On compresse à l'œil, puis on vérifie à l'oreille.
+
+![L'interface de Relief](docs/relief.fr.png)
+
+## Ce qu'on voit
+
+- **L'onde d'entrée en gris, l'onde de sortie en bleu par-dessus.** Le gris qui dépasse du bleu est
+  ce que le compresseur a retiré : les pics rabotés se voient un par un.
+- **La réduction de gain en orange**, en haut, sur la même échelle de temps : on voit à quelle
+  vitesse le gain descend (attaque) et remonte (relâchement) par rapport aux notes.
+- **Le seuil en jaune**, avec la bande du **coude** autour. Glisser de haut en bas dans l'onde pose
+  le seuil là où est le pointeur ; la molette le déplace d'un demi-décibel, Ctrl + molette règle le
+  taux.
+- **La courbe** d'entrée/sortie, avec un point qui suit le son.
+- **Trois chiffres** sur la durée affichée : l'écart crête − moyenne avant › après (ce que la
+  compression resserre), le niveau moyen avant › après, et la réduction (moyenne, maximale, part du
+  temps où le compresseur travaille).
+- **Les niveaux** d'entrée et de sortie, en crête (tenue 1,5 s) et en moyenne sur 300 ms comme un
+  vumètre, et la réduction sur sa propre échelle. Lecture au demi-décibel.
+- L'affichage couvre 3, 6 ou 12 secondes, en échelle linéaire (l'onde d'un éditeur audio) ou en
+  décibels (les sons faibles se voient), et se **fige** pour regarder de près.
+
+## Les réglages
+
+- **Seuil, Taux, Coude, Attaque, Relâchement, Gain** : les réglages de base. Le taux va de 1:1 à
+  20:1 avec beaucoup de course en bas de l'échelle (1,05:1, 1,2:1…) et Maj pour le réglage fin.
+- **Creux** : remonte ce qui est sous le seuil, jusqu'à 12 dB, sans toucher aux pics (compression
+  vers le haut). Le bruit de fond, très en dessous, n'est pas remonté. La part remontée se voit en
+  vert en bas de l'onde.
+- **Mix** : compression parallèle.
+- **Maintien, Plage** (réduction maximale), **Anticipation** (jusqu'à 20 ms, compensée par l'hôte),
+  **Filtre de détection** (tient les graves hors de la détection).
+- **Relâchement au tempo** : le relâchement dure une note (1/32 à 1/2) au tempo du projet.
+- **Écouter le retiré** : fait entendre ce que le compresseur enlève.
+- **Il n'y a pas de gain automatique.** Le gain de sortie se règle à la main ; les chiffres
+  avant › après sont là pour le décider.
+
+### Trois styles
+
+- **Net** : lit les crêtes de l'entrée et fait exactement ce que disent les réglages.
+- **Velours** : lit le niveau moyen ; après une réduction longue ou profonde, une partie est rendue
+  lentement, pour que le niveau ne pompe pas.
+- **Vintage** : écoute sa propre sortie, comme les compresseurs anciens ; l'attaque est plus ronde.
+
+### Six buts
+
+**Dompter les pics, Égaliser une voix, Punch, Coller un bus, Épaissir, Limiter.** Un but choisit le
+style et les réglages, et **place le seuil d'après le son mesuré** sur la durée affichée (entre son
+niveau moyen et ses pics, selon le but). Faire jouer la piste d'abord. Ce sont des points de départ :
+le gain reste le vôtre.
+
+## Installer
+
+Il faut Rust et, pour compiler, les paquets de développement X11 et OpenGL de la distribution.
+
+```sh
+cargo xtask bundle relief --release      # target/bundled/Relief.clap et Relief.vst3
+cp packaging/install.sh target/bundled/
+target/bundled/install.sh                # le plugin CLAP, dans ~/.clap
+```
+
+Pour voir l'interface sans hôte : `RELIEF_DEMO=1 cargo run --release -- --backend dummy`.
+
+## État du projet
+
+Relief est tout neuf. Vérifié par les tests automatiques : la courbe et son coude, les temps
+d'attaque, de maintien et de relâchement, les trois styles, l'anticipation, le filtre de détection,
+les creux, le mélange, l'écoute du retiré, l'indépendance à la taille de tampon, les échantillons
+invalides, les mesures de l'affichage. L'interface a été contrôlée sur des captures du binaire
+autonome, en français et en anglais.
+
+**Pas encore essayé dans un hôte, pas encore écouté sur de la vraie musique, et aucun geste à la
+souris n'a été essayé.**
+
+Limites connues :
+
+- L'anticipation est un simple retard du son : le gain commence à descendre avant le pic, mais rien
+  ne garantit qu'il soit arrivé au seuil à temps. Ce n'est pas un limiteur de crête exact.
+- Pas de suréchantillonnage : une attaque très courte avec beaucoup de réduction peut créer du
+  repliement.
+- Les crêtes mesurées sont celles des échantillons, pas les crêtes vraies entre échantillons.
+- Changer l'anticipation pendant la lecture peut faire un clic.
+- Les deux canaux reçoivent toujours le même gain ; pas de mode milieu/côté, pas d'entrée de
+  détection externe.
+- L'affichage est redessiné en continu.
+
+## À faire
+
+- Essayer dans Bitwig Studio et régler les styles et les buts à l'oreille.
+- Valider le plugin CLAP avec clap-validator.
+- Comparaison avec/sans à volume égal, anticipation exacte, suréchantillonnage, traits de mesure
+  sur l'onde au tempo de l'hôte, entrée de détection externe.
+
+## Licence
+
+GPL-3.0-or-later, voir [LICENSE](LICENSE).

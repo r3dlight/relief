@@ -1,0 +1,745 @@
+//! The compressor: a detector, a gain computer with a soft knee, attack, hold and release, an
+//! optional look-ahead, make-up gain and a dry/wet blend. Both channels always get the same gain.
+
+/// How the level is read and how the gain comes back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style {
+    /// Reads the peaks of the input and does exactly what the controls say.
+    Clean,
+    /// Reads the average level; after a long or deep reduction, part of it is let go slowly, so the
+    /// level does not pump.
+    Velvet,
+    /// Reads the average level of its own output, as old compressors did: the reduction limits
+    /// itself, the attack is rounder and the release depends on what is played.
+    Vintage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Settings {
+    pub style: Style,
+    pub threshold_db: f64,
+    pub ratio: f64,
+    pub knee_db: f64,
+    pub attack_ms: f64,
+    pub release_ms: f64,
+    pub hold_ms: f64,
+    /// The most gain that may be taken off, in decibels.
+    pub range_db: f64,
+    /// The most gain given to what is under the threshold, in decibels: the valleys come up.
+    pub lift_db: f64,
+    pub lookahead_ms: f64,
+    /// Lows below this frequency are kept out of the detector; 20 Hz or less turns it off.
+    pub sidechain_hz: f64,
+    pub makeup_db: f64,
+    pub mix: f64,
+    /// Plays what the compressor takes off instead of what it leaves.
+    pub delta: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            style: Style::Clean,
+            threshold_db: -18.0,
+            ratio: 4.0,
+            knee_db: 6.0,
+            attack_ms: 10.0,
+            release_ms: 150.0,
+            hold_ms: 0.0,
+            range_db: 60.0,
+            lift_db: 0.0,
+            lookahead_ms: 0.0,
+            sidechain_hz: 20.0,
+            makeup_db: 0.0,
+            mix: 1.0,
+            delta: false,
+        }
+    }
+}
+
+pub const MAX_LOOKAHEAD_MS: f64 = 20.0;
+/// Below this level the detector reads silence.
+pub const FLOOR_DB: f64 = -120.0;
+/// The detector of the average level looks back over this long.
+const RMS_MS: f64 = 8.0;
+/// A sine reads this much lower on average than at its peaks: added back, so that the threshold
+/// means the same in every style.
+const RMS_TO_PEAK_DB: f64 = 3.0103;
+/// Make-up gain and blend glide over this long, so that turning them does not click.
+const GLIDE_MS: f64 = 20.0;
+
+/// Gain in decibels (zero or less) for a level, with `slope` decibels of gain per decibel above the
+/// threshold (negative) and a knee `knee_db` wide centred on the threshold.
+fn curve(level_db: f64, threshold_db: f64, knee_db: f64, slope: f64, range_db: f64) -> f64 {
+    let over = level_db - threshold_db;
+    let gain = if 2.0 * over <= -knee_db {
+        0.0
+    } else if knee_db > 0.0 && 2.0 * over < knee_db {
+        slope * (over + knee_db / 2.0).powi(2) / (2.0 * knee_db)
+    } else {
+        slope * over
+    };
+    gain.max(-range_db)
+}
+
+/// Sound this far under the threshold gets the whole lift; further down it is given less and less,
+/// so that the noise between the notes does not come up with the valleys.
+const LIFT_REACH_DB: f64 = 40.0;
+const LIFT_FADE_DB: f64 = 15.0;
+
+/// Gain in decibels (zero or more) given to a level under the knee: half a decibel per decibel
+/// under it, `lift_db` at most.
+fn lift(level_db: f64, threshold_db: f64, knee_db: f64, lift_db: f64) -> f64 {
+    if lift_db <= 0.0 {
+        return 0.0;
+    }
+    let under = threshold_db - knee_db / 2.0 - level_db;
+    let gain = (0.5 * under).clamp(0.0, lift_db);
+    let beyond = under - LIFT_REACH_DB;
+    gain * (1.0 - beyond / LIFT_FADE_DB).clamp(0.0, 1.0)
+}
+
+/// The gain the compressor settles at for a steady input level: what the transfer curve shows.
+pub fn static_gain_db(level_db: f64, settings: &Settings) -> f64 {
+    curve(
+        level_db,
+        settings.threshold_db,
+        settings.knee_db,
+        1.0 / settings.ratio.max(1.0) - 1.0,
+        settings.range_db,
+    ) + lift(level_db, settings.threshold_db, settings.knee_db, settings.lift_db)
+}
+
+/// Coefficient of a one-pole glide that covers 90 % of a step in `ms`.
+fn glide(ms: f64, sample_rate: f64) -> f64 {
+    if ms <= 0.0 {
+        0.0
+    } else {
+        (-std::f64::consts::LN_10 / (ms * 0.001 * sample_rate)).exp()
+    }
+}
+
+/// Second-order high-pass (Butterworth), for the detector only.
+#[derive(Clone, Copy, Default)]
+struct HighPass {
+    b: [f64; 3],
+    a: [f64; 2],
+    z: [f64; 2],
+}
+
+impl HighPass {
+    fn set(&mut self, hz: f64, sample_rate: f64) {
+        let w = std::f64::consts::TAU * (hz / sample_rate).min(0.45);
+        let (sin, cos) = w.sin_cos();
+        let alpha = sin / std::f64::consts::SQRT_2;
+        let a0 = 1.0 + alpha;
+        self.b = [(1.0 + cos) / 2.0 / a0, -(1.0 + cos) / a0, (1.0 + cos) / 2.0 / a0];
+        self.a = [-2.0 * cos / a0, (1.0 - alpha) / a0];
+    }
+
+    fn process(&mut self, x: f64) -> f64 {
+        let y = self.b[0] * x + self.z[0];
+        self.z[0] = self.b[1] * x - self.a[0] * y + self.z[1];
+        self.z[1] = self.b[2] * x - self.a[1] * y;
+        y
+    }
+}
+
+/// What one sample went through, for the display.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Frame {
+    /// The input, delayed by the look-ahead: in step with `out`.
+    pub dry: [f32; 2],
+    pub out: [f32; 2],
+    /// Gain of the compressor in decibels, make-up gain left out: below zero where it takes gain
+    /// off, above where it lifts a valley.
+    pub reduction_db: f32,
+    /// Level the detector read, in decibels.
+    pub level_db: f32,
+}
+
+pub struct Compressor {
+    sample_rate: f64,
+    filters: [HighPass; 2],
+    filter_hz: f64,
+    mean_square: f64,
+    /// Gain in decibels: the one that follows the controls, and the slow one of [`Style::Velvet`].
+    gain_db: f64,
+    slow_db: f64,
+    hold: u32,
+    /// The last samples that came out, before make-up gain: what [`Style::Vintage`] listens to.
+    fed_back: [f64; 2],
+    delay: [Vec<f32>; 2],
+    write: usize,
+    makeup: f64,
+    mix: f64,
+}
+
+impl Compressor {
+    pub fn new(sample_rate: f64) -> Self {
+        let length = (MAX_LOOKAHEAD_MS * 0.001 * sample_rate).ceil() as usize + 2;
+        Self {
+            sample_rate,
+            filters: [HighPass::default(); 2],
+            filter_hz: 0.0,
+            mean_square: 0.0,
+            gain_db: 0.0,
+            slow_db: 0.0,
+            hold: 0,
+            fed_back: [0.0; 2],
+            delay: [vec![0.0; length], vec![0.0; length]],
+            write: 0,
+            makeup: 1.0,
+            mix: 1.0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        for filter in &mut self.filters {
+            filter.z = [0.0; 2];
+        }
+        self.mean_square = 0.0;
+        self.gain_db = 0.0;
+        self.slow_db = 0.0;
+        self.hold = 0;
+        self.fed_back = [0.0; 2];
+        for line in &mut self.delay {
+            line.fill(0.0);
+        }
+        // The make-up gain and the blend start where the controls are.
+        self.makeup = f64::NAN;
+    }
+
+    /// Delay of the output, in samples, for these settings.
+    pub fn latency(&self, settings: &Settings) -> usize {
+        let samples = (settings.lookahead_ms.clamp(0.0, MAX_LOOKAHEAD_MS) * 0.001 * self.sample_rate).round();
+        (samples as usize).min(self.delay[0].len() - 1)
+    }
+
+    /// Compresses a block in place. `channels` holds one or two channels of the same length;
+    /// `each` is given every sample for the display.
+    pub fn process(&mut self, settings: &Settings, channels: &mut [&mut [f32]], mut each: impl FnMut(&Frame)) {
+        let count = channels.len().min(2);
+        if count == 0 {
+            return;
+        }
+        let length = channels[..count].iter().map(|channel| channel.len()).min().unwrap_or(0);
+        let rate = self.sample_rate;
+
+        let filtered = settings.sidechain_hz > 20.5;
+        if filtered && settings.sidechain_hz != self.filter_hz {
+            for filter in &mut self.filters {
+                filter.set(settings.sidechain_hz, rate);
+            }
+        }
+        self.filter_hz = settings.sidechain_hz;
+
+        let feedback = settings.style == Style::Vintage;
+        let average = settings.style != Style::Clean;
+        let ratio = settings.ratio.max(1.0);
+        // Listening to its own output, the compressor needs a steeper slope for the same ratio.
+        let slope = if feedback { -(ratio - 1.0) } else { 1.0 / ratio - 1.0 };
+        // A loop that reacts faster than it can hear itself would flutter.
+        let attack_ms = if feedback {
+            settings.attack_ms.max(0.5)
+        } else {
+            settings.attack_ms
+        };
+        let attack = glide(attack_ms, rate);
+        let release = glide(settings.release_ms, rate);
+        let slow_attack = glide(attack_ms * 4.0 + 5.0, rate);
+        let slow_release = glide(settings.release_ms * 6.0, rate);
+        let rms = glide(RMS_MS, rate);
+        let hold = (settings.hold_ms.max(0.0) * 0.001 * rate) as u32;
+        let delay = self.latency(settings);
+        let size = self.delay[0].len();
+
+        let makeup_target = 10f64.powf(settings.makeup_db / 20.0);
+        let mix_target = settings.mix.clamp(0.0, 1.0);
+        if self.makeup.is_nan() {
+            self.makeup = makeup_target;
+            self.mix = mix_target;
+        }
+        let smooth = glide(GLIDE_MS, rate);
+
+        for index in 0..length {
+            let mut input = [0.0f32; 2];
+            for (channel, slot) in channels[..count].iter().zip(input.iter_mut()) {
+                let sample = channel[index];
+                // A sample that is not a number would stay in the detector for ever.
+                *slot = if sample.is_finite() { sample } else { 0.0 };
+            }
+            if count == 1 {
+                input[1] = input[0];
+            }
+
+            // The detector: the louder channel, the lows left out if asked.
+            let mut peak = 0.0f64;
+            for track in 0..count {
+                let heard = if feedback {
+                    self.fed_back[track]
+                } else {
+                    input[track] as f64
+                };
+                let heard = if filtered {
+                    self.filters[track].process(heard)
+                } else {
+                    heard
+                };
+                peak = peak.max(heard.abs());
+            }
+            // The average level is always kept: the lift needs it, a wave goes through zero twice
+            // a cycle and is no valley for that.
+            self.mean_square = peak * peak + (self.mean_square - peak * peak) * rms + 1e-30;
+            let average_db = (10.0 * self.mean_square.log10() + RMS_TO_PEAK_DB).max(FLOOR_DB);
+            let level_db = if average {
+                average_db
+            } else {
+                (20.0 * peak.max(1e-12).log10()).max(FLOOR_DB)
+            };
+
+            // Attack, hold, release.
+            let down = curve(
+                level_db,
+                settings.threshold_db,
+                settings.knee_db,
+                slope,
+                settings.range_db,
+            );
+            let target = down + lift(average_db, settings.threshold_db, settings.knee_db, settings.lift_db);
+            if target < self.gain_db {
+                self.gain_db = target + (self.gain_db - target) * attack;
+                self.hold = hold;
+            } else if self.hold > 0 {
+                self.hold -= 1;
+            } else {
+                self.gain_db = target + (self.gain_db - target) * release;
+            }
+            // Arrived: no endless tail of ever smaller numbers.
+            if (self.gain_db - target).abs() < 1e-7 {
+                self.gain_db = target;
+            }
+            let mut gain_db = self.gain_db;
+            if settings.style == Style::Velvet {
+                let half = down * 0.5;
+                let coefficient = if half < self.slow_db { slow_attack } else { slow_release };
+                self.slow_db = half + (self.slow_db - half) * coefficient;
+                if self.slow_db > -1e-7 {
+                    self.slow_db = 0.0;
+                }
+                gain_db = gain_db.min(self.slow_db);
+            }
+            let gain = 10f64.powf(gain_db / 20.0);
+
+            self.makeup = makeup_target + (self.makeup - makeup_target) * smooth;
+            self.mix = mix_target + (self.mix - mix_target) * smooth;
+            if (self.mix - mix_target).abs() < 1e-6 {
+                self.mix = mix_target;
+            }
+
+            // The sound itself, later by the look-ahead: the gain is already down when a peak comes.
+            let read = (self.write + size - delay) % size;
+            let mut frame = Frame {
+                reduction_db: gain_db as f32,
+                level_db: level_db as f32,
+                ..Frame::default()
+            };
+            for track in 0..2 {
+                self.delay[track][self.write] = input[track];
+                let dry = self.delay[track][read] as f64;
+                let pressed = dry * gain;
+                self.fed_back[track] = pressed;
+                frame.dry[track] = dry as f32;
+                frame.out[track] = if settings.delta {
+                    (dry - pressed) as f32
+                } else if self.mix == 0.0 {
+                    dry as f32
+                } else {
+                    (dry + (pressed * self.makeup - dry) * self.mix) as f32
+                };
+            }
+            self.write = (self.write + 1) % size;
+            for (track, channel) in channels[..count].iter_mut().enumerate() {
+                channel[index] = frame.out[track];
+            }
+            each(&frame);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RATE: f64 = 48_000.0;
+
+    fn sine(db: f64, hz: f64, seconds: f64) -> Vec<f32> {
+        let amplitude = 10f64.powf(db / 20.0);
+        (0..(seconds * RATE) as usize)
+            .map(|n| (amplitude * (std::f64::consts::TAU * hz * n as f64 / RATE).sin()) as f32)
+            .collect()
+    }
+
+    fn peak_db(samples: &[f32]) -> f64 {
+        20.0 * samples
+            .iter()
+            .fold(0f32, |peak, sample| peak.max(sample.abs()))
+            .max(1e-9)
+            .log10() as f64
+    }
+
+    /// Runs a mono signal through and returns the output with the reduction at each sample.
+    fn run(settings: &Settings, input: &[f32]) -> (Vec<f32>, Vec<f32>) {
+        let mut compressor = Compressor::new(RATE);
+        compressor.reset();
+        let mut output = input.to_vec();
+        let mut reduction = Vec::with_capacity(input.len());
+        compressor.process(settings, &mut [&mut output[..]], |frame| {
+            reduction.push(frame.reduction_db)
+        });
+        (output, reduction)
+    }
+
+    #[test]
+    fn the_curve_leaves_what_is_under_the_knee_and_follows_the_ratio_above() {
+        let settings = Settings {
+            threshold_db: -20.0,
+            ratio: 4.0,
+            knee_db: 6.0,
+            ..Settings::default()
+        };
+        assert_eq!(static_gain_db(-40.0, &settings), 0.0);
+        assert_eq!(static_gain_db(-23.0, &settings), 0.0);
+        // 20 dB over the threshold come out 5 dB over it.
+        assert!((static_gain_db(0.0, &settings) + 15.0).abs() < 1e-9);
+        // The knee joins both parts without a step, and bends one way only.
+        let mut last = 0.0;
+        let mut last_step = 0.0;
+        for tenth in -260..-140 {
+            let gain = static_gain_db(tenth as f64 / 10.0, &settings);
+            let step = gain - last;
+            assert!(step <= 1e-12 && step > -0.08, "step {step} at {tenth}");
+            assert!(step <= last_step + 1e-12);
+            (last, last_step) = (gain, step);
+        }
+        let hard = Settings {
+            knee_db: 0.0,
+            ..settings
+        };
+        assert_eq!(static_gain_db(-20.0, &hard), 0.0);
+        assert!((static_gain_db(-16.0, &hard) + 3.0).abs() < 1e-9);
+        let limited = Settings {
+            range_db: 6.0,
+            ..settings
+        };
+        assert_eq!(static_gain_db(0.0, &limited), -6.0);
+    }
+
+    #[test]
+    fn a_steady_tone_settles_on_the_curve_in_every_style() {
+        for style in [Style::Clean, Style::Velvet, Style::Vintage] {
+            let settings = Settings {
+                style,
+                threshold_db: -24.0,
+                ratio: 3.0,
+                knee_db: 0.0,
+                attack_ms: 5.0,
+                release_ms: 400.0,
+                ..Settings::default()
+            };
+            let (output, reduction) = run(&settings, &sine(-6.0, 1000.0, 2.0));
+            // 18 dB over a 3:1 threshold: 12 dB off, the peaks at -18 dB.
+            let settled = reduction[reduction.len() - 100] as f64;
+            assert!((settled + 12.0).abs() < 0.7, "{style:?}: {settled} dB");
+            let tail = peak_db(&output[output.len() - 4800..]);
+            assert!((tail + 18.0).abs() < 0.7, "{style:?}: {tail} dB");
+        }
+    }
+
+    #[test]
+    fn quiet_sound_goes_through_untouched() {
+        let input = sine(-40.0, 440.0, 0.5);
+        for style in [Style::Clean, Style::Velvet, Style::Vintage] {
+            let (output, _) = run(
+                &Settings {
+                    style,
+                    ..Settings::default()
+                },
+                &input,
+            );
+            assert_eq!(output, input, "{style:?}");
+        }
+    }
+
+    #[test]
+    fn attack_and_release_take_the_time_they_say() {
+        let settings = Settings {
+            threshold_db: -30.0,
+            ratio: 20.0,
+            knee_db: 0.0,
+            attack_ms: 20.0,
+            release_ms: 200.0,
+            ..Settings::default()
+        };
+        // A loud second, then a quiet one, under the threshold.
+        let mut input = sine(0.0, 2000.0, 1.0);
+        input.extend(sine(-50.0, 2000.0, 1.0));
+        let (_, reduction) = run(&settings, &input);
+        let full = reduction[RATE as usize - 10];
+        let at = |ms: f64| reduction[(ms * 0.001 * RATE) as usize];
+        // 90 % of the way soon after the attack time (the detector only sees the top of each cycle
+        // for part of it), not long before.
+        assert!(
+            at(45.0) < 0.9 * full && at(10.0) > 0.9 * full,
+            "{} {} {full}",
+            at(10.0),
+            at(45.0)
+        );
+        assert!(at(1000.0 + 215.0) > 0.1 * full && at(1000.0 + 100.0) < 0.1 * full);
+    }
+
+    #[test]
+    fn hold_keeps_the_gain_down_before_the_release() {
+        let base = Settings {
+            threshold_db: -30.0,
+            ratio: 10.0,
+            attack_ms: 1.0,
+            release_ms: 50.0,
+            ..Settings::default()
+        };
+        let mut input = sine(-3.0, 1000.0, 0.3);
+        input.extend(vec![0.0; (0.3 * RATE) as usize]);
+        let (_, without) = run(&base, &input);
+        let (_, with) = run(&Settings { hold_ms: 100.0, ..base }, &input);
+        let later = (0.38 * RATE) as usize;
+        assert!(without[later] > -1.0, "{}", without[later]);
+        assert!(with[later] < -15.0, "{}", with[later]);
+        assert!(with[(0.58 * RATE) as usize] > -1.0);
+    }
+
+    #[test]
+    fn the_look_ahead_delays_the_sound_and_tames_the_first_peak() {
+        let base = Settings {
+            threshold_db: -20.0,
+            ratio: 20.0,
+            knee_db: 0.0,
+            attack_ms: 2.0,
+            ..Settings::default()
+        };
+        let mut input = vec![0.0; 4800];
+        input.extend(sine(0.0, 1000.0, 0.2));
+        let (direct, _) = run(&base, &input);
+        let ahead = Settings {
+            lookahead_ms: 5.0,
+            ..base
+        };
+        let compressor = Compressor::new(RATE);
+        assert_eq!(compressor.latency(&ahead), 240);
+        assert_eq!(compressor.latency(&base), 0);
+        let (delayed, _) = run(&ahead, &input);
+        assert!(delayed[..4800 + 239].iter().all(|&sample| sample == 0.0));
+        assert!(
+            peak_db(&delayed) < peak_db(&direct) - 6.0,
+            "{} {}",
+            peak_db(&delayed),
+            peak_db(&direct)
+        );
+    }
+
+    #[test]
+    fn velvet_lets_go_of_a_long_reduction_more_slowly() {
+        let base = Settings {
+            threshold_db: -30.0,
+            ratio: 8.0,
+            attack_ms: 5.0,
+            release_ms: 100.0,
+            ..Settings::default()
+        };
+        let mut input = sine(-3.0, 500.0, 2.0);
+        input.extend(sine(-60.0, 500.0, 1.0));
+        let (_, clean) = run(&base, &input);
+        let (_, velvet) = run(
+            &Settings {
+                style: Style::Velvet,
+                ..base
+            },
+            &input,
+        );
+        let later = (2.3 * RATE) as usize;
+        assert!(clean[later] > -0.5, "{}", clean[later]);
+        assert!(velvet[later] < -3.0, "{}", velvet[later]);
+        assert!(velvet[velvet.len() - 1] > -1.5);
+    }
+
+    #[test]
+    fn vintage_stays_steady_at_the_hardest_settings() {
+        let settings = Settings {
+            style: Style::Vintage,
+            threshold_db: -40.0,
+            ratio: 20.0,
+            knee_db: 0.0,
+            attack_ms: 0.05,
+            release_ms: 5.0,
+            ..Settings::default()
+        };
+        let (output, reduction) = run(&settings, &sine(0.0, 100.0, 1.0));
+        assert!(output.iter().all(|sample| sample.is_finite() && sample.abs() <= 1.0));
+        let tail = &reduction[reduction.len() - 9600..];
+        let (low, high) = tail
+            .iter()
+            .fold((0f32, -200f32), |(low, high), &r| (low.min(r), high.max(r)));
+        assert!(low > -45.0 && high < -25.0, "{low} {high}");
+    }
+
+    #[test]
+    fn the_detector_filter_keeps_the_lows_from_pulling_the_gain_down() {
+        let base = Settings {
+            threshold_db: -30.0,
+            ratio: 4.0,
+            ..Settings::default()
+        };
+        let filtered = Settings {
+            sidechain_hz: 300.0,
+            ..base
+        };
+        let low = sine(-6.0, 40.0, 1.0);
+        let (_, open) = run(&base, &low);
+        let (_, kept_out) = run(&filtered, &low);
+        assert!(open[40_000] < -10.0);
+        assert!(kept_out[40_000] > -0.5, "{}", kept_out[40_000]);
+        let (_, high) = run(&filtered, &sine(-6.0, 3000.0, 1.0));
+        assert!(high[40_000] < -15.0);
+    }
+
+    #[test]
+    fn both_channels_get_the_same_gain() {
+        let loud = sine(-3.0, 700.0, 0.5);
+        let quiet = sine(-40.0, 300.0, 0.5);
+        let (mut left, mut right) = (loud.clone(), quiet.clone());
+        let mut compressor = Compressor::new(RATE);
+        compressor.reset();
+        compressor.process(&Settings::default(), &mut [&mut left[..], &mut right[..]], |_| {});
+        for index in (12_000..24_000).step_by(97) {
+            if loud[index].abs() > 0.01 && quiet[index].abs() > 0.001 {
+                let (a, b) = (left[index] / loud[index], right[index] / quiet[index]);
+                assert!((a - b).abs() < 1e-3 && a < 0.6, "{a} {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn make_up_and_blend_do_what_they_say() {
+        let input = sine(-6.0, 1000.0, 1.0);
+        let base = Settings {
+            threshold_db: -26.0,
+            ratio: 4.0,
+            knee_db: 0.0,
+            ..Settings::default()
+        };
+        let (plain, _) = run(&base, &input);
+        let (louder, _) = run(&Settings { makeup_db: 6.0, ..base }, &input);
+        let tail = |samples: &[f32]| peak_db(&samples[40_000..]);
+        assert!((tail(&louder) - tail(&plain) - 6.0).abs() < 0.05);
+        let (dry, _) = run(&Settings { mix: 0.0, ..base }, &input);
+        assert_eq!(dry, input);
+        let (half, _) = run(&Settings { mix: 0.5, ..base }, &input);
+        assert!(tail(&half) > tail(&plain) + 3.0 && tail(&half) < tail(&input));
+    }
+
+    #[test]
+    fn the_lift_raises_the_valleys_and_leaves_the_rest() {
+        let settings = Settings {
+            threshold_db: -20.0,
+            knee_db: 0.0,
+            lift_db: 6.0,
+            attack_ms: 5.0,
+            release_ms: 50.0,
+            ..Settings::default()
+        };
+        assert_eq!(static_gain_db(-26.0, &settings), 3.0);
+        assert_eq!(static_gain_db(-40.0, &settings), 6.0);
+        assert_eq!(static_gain_db(-20.0, &settings), 0.0);
+        // Far under the threshold the lift fades out: the noise floor stays where it is.
+        assert_eq!(static_gain_db(-80.0, &settings), 0.0);
+        assert!(static_gain_db(-66.0, &settings) < 4.0);
+        let (lifted, _) = run(&settings, &sine(-40.0, 1000.0, 1.0));
+        assert!((peak_db(&lifted[40_000..]) + 34.0).abs() < 0.2);
+        // Above the threshold nothing changes: the same as without the lift.
+        let loud = sine(-6.0, 1000.0, 1.0);
+        let (with, _) = run(&settings, &loud);
+        let (without, _) = run(
+            &Settings {
+                lift_db: 0.0,
+                ..settings
+            },
+            &loud,
+        );
+        assert!((peak_db(&with[40_000..]) - peak_db(&without[40_000..])).abs() < 0.05);
+        let (silence, gain) = run(&settings, &vec![0.0; 4800]);
+        assert!(silence.iter().all(|&sample| sample == 0.0) && gain.iter().all(|&value| value == 0.0));
+    }
+
+    #[test]
+    fn delta_plays_what_was_taken_off() {
+        let input = sine(-6.0, 1000.0, 0.5);
+        let base = Settings {
+            threshold_db: -30.0,
+            ..Settings::default()
+        };
+        let (kept, _) = run(&base, &input);
+        let (taken, _) = run(
+            &Settings {
+                delta: true,
+                makeup_db: 9.0,
+                ..base
+            },
+            &input,
+        );
+        for index in (0..input.len()).step_by(53) {
+            assert!((kept[index] + taken[index] - input[index]).abs() < 1e-6);
+        }
+        let (nothing, _) = run(&Settings { delta: true, ..base }, &sine(-50.0, 1000.0, 0.2));
+        assert!(nothing.iter().all(|&sample| sample == 0.0));
+    }
+
+    #[test]
+    fn the_result_does_not_depend_on_the_block_size() {
+        let input = sine(-4.0, 333.0, 0.4);
+        for style in [Style::Clean, Style::Velvet, Style::Vintage] {
+            let settings = Settings {
+                style,
+                lookahead_ms: 3.0,
+                sidechain_hz: 120.0,
+                hold_ms: 10.0,
+                ..Settings::default()
+            };
+            let (whole, _) = run(&settings, &input);
+            let mut compressor = Compressor::new(RATE);
+            compressor.reset();
+            let mut pieces = input.clone();
+            for block in pieces.chunks_mut(37) {
+                compressor.process(&settings, &mut [block], |_| {});
+            }
+            assert_eq!(pieces, whole, "{style:?}");
+        }
+    }
+
+    #[test]
+    fn samples_that_are_not_numbers_do_not_stay() {
+        let mut input = sine(-6.0, 500.0, 0.5);
+        input[100] = f32::NAN;
+        input[200] = f32::INFINITY;
+        for style in [Style::Clean, Style::Velvet, Style::Vintage] {
+            let (output, reduction) = run(
+                &Settings {
+                    style,
+                    sidechain_hz: 100.0,
+                    ..Settings::default()
+                },
+                &input,
+            );
+            assert!(output.iter().all(|sample| sample.is_finite()), "{style:?}");
+            assert!(reduction.iter().all(|value| value.is_finite()));
+        }
+    }
+}
