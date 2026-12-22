@@ -265,8 +265,13 @@ impl Picture {
                 output: [ends[0].min(ends[1]), ends[0].max(ends[1])],
                 input_power: sound.power,
                 output_power: sound.power * factor * factor,
-                reduction_db: gain_db.min(0.0) as f32,
-                lift_db: gain_db.max(0.0) as f32,
+                // Each for itself: a valley can be lifted while the gain is still on its way back.
+                reduction_db: if settings.bypass {
+                    0.0
+                } else {
+                    (gain_db - lift_db).min(0.0) as f32
+                },
+                lift_db: if settings.bypass { 0.0 } else { lift_db.max(0.0) as f32 },
             });
         }
     }
@@ -632,7 +637,7 @@ mod tests {
                     .iter()
                     .zip(&real)
                     .skip(1000)
-                    .map(|(slice, &(gain, _))| (slice.reduction_db - gain).abs())
+                    .map(|(slice, &(gain, _))| (slice.reduction_db + slice.lift_db - gain).abs())
                     .sum();
                 let mean = total / (picture.len() - 1000) as f32;
                 assert!(mean < 1.0, "{style:?} {sidechain_hz}: {mean}");
@@ -831,5 +836,131 @@ mod stats_tests {
             ..settings
         };
         assert_eq!(measured(&faster).advice(&faster), None);
+    }
+    /// The figures of the card against the same things measured on the sound as really processed,
+    /// sample by sample.
+    #[test]
+    fn the_figures_agree_with_the_sound_as_processed() {
+        let mut seed = 7u32;
+        let input: Vec<f32> = (0..144_000)
+            .map(|n| {
+                let time = n as f64 / 48_000.0;
+                let since = time % 0.4;
+                let level = [0.9, 0.5, 0.7][(time / 0.4) as usize % 3] * (-since * 12.0).exp() + 0.03;
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = (seed >> 8) as f64 / (1u32 << 23) as f64 - 1.0;
+                (level * (0.7 * (std::f64::consts::TAU * 330.0 * time).sin() + 0.3 * noise)) as f32
+            })
+            .collect();
+        let base = Settings {
+            threshold_db: -24.0,
+            ratio: 4.0,
+            ..Settings::default()
+        };
+        let cases = [
+            base,
+            Settings { makeup_db: 6.0, ..base },
+            Settings { lift_db: 12.0, ..base },
+            Settings {
+                lift_db: 12.0,
+                release_ms: 600.0,
+                ..base
+            },
+            Settings {
+                style: Style::Velvet,
+                lift_db: 6.0,
+                ..base
+            },
+            Settings {
+                style: Style::Vintage,
+                makeup_db: 3.0,
+                ..base
+            },
+            Settings {
+                threshold_db: -45.0,
+                ..base
+            },
+            Settings { mix: 0.5, ..base },
+            Settings {
+                lookahead_ms: 5.0,
+                attack_ms: 1.0,
+                ..base
+            },
+        ];
+        for settings in cases {
+            let scope = Scope::default();
+            let mut collector = Collector::new(48_000.0);
+            let mut compressor = crate::compress::Compressor::new(48_000.0);
+            compressor.reset();
+            let mut output = input.clone();
+            let mut gains = Vec::new();
+            compressor.process(&settings, &mut [&mut output[..]], |frame| {
+                collector.add(frame, &scope);
+                gains.push(frame.reduction_db);
+            });
+            let mut trace = Vec::new();
+            scope.read(12_000, &mut trace);
+            let mut picture = Vec::new();
+            simulate(&settings, &trace, 2000, &mut picture);
+            let stats = Stats::of(&picture).unwrap();
+
+            // The same on the samples: the last two and a half seconds, the output set back by the
+            // look-ahead so that it faces its input.
+            let delay = compressor.latency(&settings);
+            let from = 24_000;
+            let dry = &input[from..input.len() - delay];
+            let wet = &output[from + delay..];
+            let db = |x: f64| 20.0 * x.max(1e-9).log10();
+            let peak = |samples: &[f32]| db(samples.iter().fold(0f32, |most, x| most.max(x.abs())) as f64);
+            let context = format!("{settings:?}");
+            assert!((stats.input_peak as f64 - peak(dry)).abs() < 0.05, "{context}");
+            assert!(
+                (stats.output_peak as f64 - peak(wet)).abs() < 0.75,
+                "peaks out {} against {}: {context}",
+                stats.output_peak,
+                peak(wet)
+            );
+            // Valleys: steps of twelve samples under a quarter of the mean power.
+            let power = |samples: &[f32]| samples.iter().map(|x| (x * x) as f64).sum::<f64>() / samples.len() as f64;
+            let mean = power(dry);
+            let (mut low_in, mut low_out, mut count) = (0.0, 0.0, 0);
+            for (a, b) in dry.chunks_exact(12).zip(wet.chunks_exact(12)) {
+                if power(a) < mean * 0.25 && power(a) > 1e-7 {
+                    low_in += power(a);
+                    low_out += power(b);
+                    count += 1;
+                }
+            }
+            let valleys = stats.valleys.unwrap();
+            let level = 10.0 * (low_in / count as f64).log10() + 3.0103;
+            let change = 10.0 * (low_out / low_in).log10();
+            assert!(
+                (valleys.level as f64 - level).abs() < 0.3,
+                "valleys {} against {level}: {context}",
+                valleys.level
+            );
+            assert!(
+                (valleys.change as f64 - change).abs() < 0.5,
+                "valleys change {} against {change}: {context}",
+                valleys.change
+            );
+            // Reduction: the deepest, and the mean while the gain is down.
+            let gains = &gains[from..];
+            let deepest = gains.iter().fold(0f32, |low, &gain| low.min(gain));
+            let down: Vec<f32> = gains.iter().copied().filter(|&gain| gain < -0.1).collect();
+            let mean_down = down.iter().sum::<f32>() / down.len().max(1) as f32;
+            println!(
+                "deepest {} / {deepest}, mean {} / {mean_down}, share {} / {}",
+                stats.deepest_reduction,
+                stats.mean_reduction,
+                stats.working,
+                down.len() as f32 / gains.len() as f32
+            );
+            // With a lift the meter of the plugin reads both together; the card keeps them apart.
+            if settings.lift_db == 0.0 {
+                assert!((stats.deepest_reduction - deepest).abs() < 0.5, "deepest: {context}");
+                assert!((stats.mean_reduction - mean_down).abs() < 0.5, "mean: {context}");
+            }
+        }
     }
 }
