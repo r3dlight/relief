@@ -34,6 +34,8 @@ pub struct Settings {
     pub mix: f64,
     /// Plays what the compressor takes off instead of what it leaves.
     pub delta: bool,
+    /// Lets the sound through as it came, only later by the look-ahead: to compare by ear.
+    pub bypass: bool,
 }
 
 impl Default for Settings {
@@ -53,6 +55,7 @@ impl Default for Settings {
             makeup_db: 0.0,
             mix: 1.0,
             delta: false,
+            bypass: false,
         }
     }
 }
@@ -465,7 +468,12 @@ impl Compressor {
         let delay = self.latency(settings);
         let size = self.delay[0].len();
         let makeup_target = 10f64.powf(settings.makeup_db / 20.0);
-        let mix_target = settings.mix.clamp(0.0, 1.0);
+        // Bypassed, the blend glides to the sound as it came: no click, and no jump in time.
+        let mix_target = if settings.bypass {
+            0.0
+        } else {
+            settings.mix.clamp(0.0, 1.0)
+        };
         if self.makeup.is_nan() {
             self.makeup = makeup_target;
             self.mix = mix_target;
@@ -516,7 +524,8 @@ impl Compressor {
             let mut frame = Frame {
                 input,
                 heard: peak as f32,
-                reduction_db: gain_db as f32,
+                // Bypassed, the detector goes on, to be ready, but nothing is taken off.
+                reduction_db: if settings.bypass { 0.0 } else { gain_db as f32 },
                 level_db: level_db as f32,
                 ..Frame::default()
             };
@@ -525,7 +534,7 @@ impl Compressor {
                 let dry = self.delay[track][read] as f64;
                 let pressed = dry * gain;
                 frame.dry[track] = dry as f32;
-                frame.out[track] = if settings.delta {
+                frame.out[track] = if settings.delta && !settings.bypass {
                     (dry - pressed) as f32
                 } else if self.mix == 0.0 {
                     dry as f32
@@ -1093,5 +1102,60 @@ mod tests {
             let gain = reduction[(0.6 * RATE) as usize];
             assert!(gain > floor, "{style:?}: {gain}");
         }
+    }
+    #[test]
+    fn bypassed_the_sound_comes_out_as_it_came() {
+        let base = Settings {
+            threshold_db: -30.0,
+            makeup_db: 6.0,
+            lift_db: 6.0,
+            lookahead_ms: 5.0,
+            ..Settings::default()
+        };
+        for settings in [
+            base,
+            Settings { delta: true, ..base },
+            Settings {
+                style: Style::Vintage,
+                ..base
+            },
+        ] {
+            let settings = Settings {
+                bypass: true,
+                ..settings
+            };
+            let input = sine(-6.0, 440.0, 0.5);
+            let mut compressor = Compressor::new(RATE);
+            compressor.reset();
+            let delay = compressor.latency(&settings);
+            let mut output = input.clone();
+            let mut reduced = 0f32;
+            compressor.process(&settings, &mut [&mut output[..]], |frame| {
+                reduced = reduced.min(frame.reduction_db)
+            });
+            assert_eq!(output[delay..], input[..input.len() - delay]);
+            assert_eq!(reduced, 0.0);
+        }
+    }
+
+    #[test]
+    fn going_in_and_out_of_bypass_does_not_click() {
+        let on = Settings {
+            threshold_db: -30.0,
+            ..Settings::default()
+        };
+        let input = sine(-6.0, 100.0, 0.6);
+        let mut compressor = Compressor::new(RATE);
+        compressor.reset();
+        let mut output = input.clone();
+        let (first, rest) = output.split_at_mut(14_400);
+        compressor.process(&on, &mut [first], |_| {});
+        compressor.process(&Settings { bypass: true, ..on }, &mut [rest], |_| {});
+        // No step from one sample to the next larger than the wave itself makes at full level.
+        let step = output
+            .windows(2)
+            .fold(0f32, |most, pair| most.max((pair[1] - pair[0]).abs()));
+        assert!(step < 0.008, "{step}");
+        assert_eq!(output[28_000..], input[28_000..]);
     }
 }

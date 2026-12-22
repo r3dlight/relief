@@ -26,9 +26,14 @@ et on règle sur un passage fixe.
   le seuil là où est le pointeur ; la molette le déplace d'un demi-décibel, Ctrl + molette règle le
   taux.
 - **La courbe** d'entrée/sortie, avec un point qui suit le son.
-- **Trois chiffres** sur la durée affichée : l'écart crête − moyenne avant › après (ce que la
-  compression resserre), le niveau moyen avant › après, et la réduction (moyenne, maximale, part du
-  temps où le compresseur travaille).
+- **Pics et creux** sur la durée affichée, avant › après tous les réglages, et de combien chacun
+  monte (vert) ou descend (orange) : ce que les réglages font au plus haut pic, et aux creux (ce
+  qui joue 6 dB ou plus sous le niveau moyen). Ils suivent un réglage à l'instant où on le tourne.
+  En dessous, la réduction (moyenne, maximale, part du temps où le compresseur travaille).
+- **Bypass** : laisse passer le son tel qu'il est entré, pour juger à l'oreille ; les réglages
+  restent en place et l'onde montre le son intact. Le retard de l'anticipation est gardé, pour que
+  rien ne saute dans le temps. Le niveau n'est pas égalisé : un son compressé avec du gain de
+  sortie est plus fort ou plus faible que le son en bypass, et l'oreille préfère le plus fort.
 - **Les niveaux** d'entrée et de sortie, en crête (tenue 1,5 s) et en moyenne sur 300 ms comme un
   vumètre, et la réduction sur sa propre échelle. Lecture au demi-décibel.
 - L'affichage couvre 3, 6 ou 12 secondes, en échelle linéaire (l'onde d'un éditeur audio) ou en

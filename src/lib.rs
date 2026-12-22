@@ -153,6 +153,8 @@ pub struct ReliefParams {
     pub mix: FloatParam,
     #[id = "delta"]
     pub delta: BoolParam,
+    #[id = "bypass"]
+    pub bypass: BoolParam,
 
     /// How the scope is drawn: nothing the sound depends on.
     #[id = "zoom"]
@@ -289,6 +291,12 @@ impl Default for ReliefParams {
                     Some(number / 100.0)
                 })),
             delta: BoolParam::new("Listen to what is taken off", false),
+            // `RELIEF_DEMO=bypass` starts the demonstration bypassed, to show what that looks like.
+            bypass: BoolParam::new(
+                "Bypass",
+                std::env::var("RELIEF_DEMO").is_ok_and(|demo| demo == "bypass"),
+            )
+            .make_bypass(),
             zoom: EnumParam::new("Scope length", ZoomParam::Medium).non_automatable(),
             linear: BoolParam::new("Linear scope", true).non_automatable(),
         }
@@ -325,6 +333,7 @@ impl ReliefParams {
             lift_db: self.lift.value() as f64,
             mix: self.mix.value() as f64,
             delta: self.delta.value(),
+            bypass: self.bypass.value(),
         }
     }
 }

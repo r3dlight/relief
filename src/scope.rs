@@ -253,7 +253,12 @@ impl Picture {
                     1.0 + (gain * makeup - 1.0) * mix
                 }
             };
-            let (factor, between) = (shape(self.gain) as f32, shape(between) as f32);
+            let (factor, between) = if settings.bypass {
+                (1.0, 1.0)
+            } else {
+                (shape(self.gain) as f32, shape(between) as f32)
+            };
+            let gain_db = if settings.bypass { 0.0 } else { gain_db };
             let ends = [sound.low * between, sound.high * between];
             self.slices.push(Slice {
                 input: [sound.low, sound.high],
@@ -296,6 +301,8 @@ pub struct Stats {
 pub struct Valleys {
     pub level: f32,
     pub reduction: f32,
+    /// What all the controls together do to their level, in decibels: up or down.
+    pub change: f32,
 }
 
 /// What is wrong with the controls when the valleys are pulled down with the peaks.
@@ -374,11 +381,12 @@ impl Stats {
         }
         // The valleys: a second pass, now that the average is known.
         let low = (powers[0] / sounding as f64 * 0.25) as f32;
-        let (mut count, mut power, mut pulled) = (0usize, 0f64, 0f64);
+        let (mut count, mut power, mut power_out, mut pulled) = (0usize, 0f64, 0f64, 0f64);
         for slice in slices {
             if slice.input_power > QUIET_POWER && slice.input_power < low {
                 count += 1;
                 power += slice.input_power as f64;
+                power_out += slice.output_power as f64;
                 pulled += slice.reduction_db as f64;
             }
         }
@@ -386,6 +394,7 @@ impl Stats {
             // As the detector reads it: a sine reads 3 dB lower on average than at its peaks.
             level: decibels((power / count as f64).sqrt() as f32) + 3.0103,
             reduction: (pulled / count as f64) as f32,
+            change: (10.0 * (power_out / power).max(1e-12).log10()) as f32,
         });
         let average = |power: f64| decibels((power / sounding.max(1) as f64).sqrt() as f32);
         Some(Stats {
@@ -780,6 +789,22 @@ mod stats_tests {
             panic!("{:?}", stats.advice(&settings));
         };
         assert!(reduction < -6.0, "{reduction}");
+        // Peaks and valleys both go down.
+        let valleys = stats.valleys.unwrap();
+        assert!((valleys.change - valleys.reduction).abs() < 0.5, "{valleys:?}");
+        assert!(
+            stats.output_peak - stats.input_peak < -6.0 && valleys.change < -6.0,
+            "{stats:?}"
+        );
+        // Bypassed, nothing moves and nothing is said.
+        let bypassed = Settings {
+            bypass: true,
+            ..settings
+        };
+        let untouched = measured(&bypassed);
+        assert_eq!(untouched.output_peak, untouched.input_peak);
+        assert!(untouched.valleys.unwrap().change.abs() < 1e-4);
+        assert_eq!(untouched.advice(&bypassed), None);
         assert!((-19.0..=-16.0).contains(&suggested), "{suggested}");
         // With the threshold where it says, nothing is said any more.
         let better = Settings {

@@ -26,9 +26,14 @@ wave stays in place and you set the controls on a fixed passage.
   wave puts the threshold where the pointer is; the wheel moves it by half a decibel, Ctrl + wheel
   sets the ratio.
 - **The curve** of output against input, with a dot that follows the sound.
-- **Three figures** over the length shown: the peak − average gap before › after (what compression
-  tightens), the average level before › after, and the reduction (mean, deepest, share of the time
-  the compressor works).
+- **Peaks and valleys** over the length shown, before › after all the controls, and how far each
+  goes up (green) or down (orange): what the settings do to the highest peak, and to the valleys
+  (what plays 6 dB or more under the average level). They follow a control the moment it is turned.
+  Below them, the reduction (mean, deepest, share of the time the compressor works).
+- **Bypass**: lets the sound through as it came in, to judge by ear; the controls stay as they are
+  and the wave shows the sound untouched. The delay of the look-ahead is kept so that nothing jumps
+  in time. The level is not matched: a compressed sound with make-up gain is louder or quieter than
+  the bypassed one, and the ear prefers the louder.
 - **The levels** in and out, peak (held 1.5 s) and average over 300 ms as a VU meter reads, and the
   reduction on a scale of its own. Read to the half decibel.
 - The display covers 3, 6 or 12 seconds, on a linear scale (the wave of an audio editor) or in

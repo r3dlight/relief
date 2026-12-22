@@ -66,6 +66,7 @@ struct State {
     frozen: bool,
     stats: Option<Stats>,
     measured: f64,
+    measured_for: Option<Settings>,
     /// Deepest reduction lately and when, then the same for the peaks in and out (in decibels).
     reduction_hold: (f32, f64),
     peak_holds: [(f32, f64); 2],
@@ -147,6 +148,7 @@ pub fn create(params: Arc<ReliefParams>, meters: Arc<Meters>, scope: Arc<Scope>)
             frozen: false,
             stats: None,
             measured: f64::MIN,
+            measured_for: None,
             reduction_hold: (0.0, 0.0),
             peak_holds: [(-120.0, 0.0); 2],
             reduction_bar: 0.0,
@@ -175,8 +177,10 @@ pub fn create(params: Arc<ReliefParams>, meters: Arc<Meters>, scope: Arc<Scope>)
             // redraws the whole wave at once, frozen or not.
             let settings = state.params.settings(state.meters.bpm.load(Ordering::Relaxed));
             state.picture.update(&settings, trace, state.written, run_up);
-            if now - state.measured >= STATS_EVERY {
+            // Measured again at once when a control moves, a few times per second otherwise.
+            if now - state.measured >= STATS_EVERY || state.measured_for != Some(settings) {
                 state.measured = now;
+                state.measured_for = Some(settings);
                 state.stats = Stats::of(&state.picture.slices);
             }
             egui::CentralPanel::default()
@@ -594,6 +598,15 @@ fn draw_scope(ui: &mut egui::Ui, setter: &ParamSetter, state: &mut State, rect: 
             THRESHOLD,
         );
     }
+    if state.params.bypass.value() {
+        painter.text(
+            pos2(inner.center().x, inner.top() + if state.frozen { 26.0 } else { 10.0 }),
+            Align2::CENTER_CENTER,
+            text.bypass.to_uppercase(),
+            FontId::proportional(10.5),
+            THRESHOLD,
+        );
+    }
     // A word when the valleys go down with the peaks: more threshold than the aim asks for.
     let settings = state.params.settings(state.meters.bpm.load(Ordering::Relaxed));
     if let Some(advice) = state.stats.and_then(|stats| stats.advice(&settings)) {
@@ -678,23 +691,37 @@ fn draw_stats(ui: &mut egui::Ui, state: &mut State, rect: Rect) {
         );
         return;
     };
+    // Before › after, then how far up or down: orange when it goes down, green when it goes up.
+    let moved = |change: f32| {
+        let rounded = (change * 2.0).round() / 2.0;
+        let color = if rounded < 0.0 {
+            REDUCTION
+        } else if rounded > 0.0 {
+            LIFT
+        } else {
+            TEXT_DIM
+        };
+        (format!("{} dB", signed(change)), color)
+    };
+    let peaks = moved(stats.output_peak - stats.input_peak);
+    let valleys = stats.valleys.map(|valleys| {
+        (
+            format!("{} › {}", halves(valleys.level), halves(valleys.level + valleys.change)),
+            moved(valleys.change),
+        )
+    });
     let lines = [
         (
-            text.crest,
-            format!(
-                "{} › {} dB",
-                halves(stats.input_peak - stats.input_average),
-                halves(stats.output_peak - stats.output_average)
-            ),
-            text.crest_tip,
+            text.peaks,
+            format!("{} › {}", halves(stats.input_peak), halves(stats.output_peak)),
+            Some(peaks),
+            text.peaks_tip,
             TEXT,
         ),
-        (
-            text.average,
-            format!("{} › {} dB", halves(stats.input_average), halves(stats.output_average)),
-            text.average_tip,
-            TEXT,
-        ),
+        match valleys {
+            Some((levels, change)) => (text.valleys, levels, Some(change), text.valleys_tip, TEXT),
+            None => (text.valleys, "—".to_owned(), None, text.valleys_tip, TEXT_DIM),
+        },
         (
             text.reduction,
             format!(
@@ -705,12 +732,13 @@ fn draw_stats(ui: &mut egui::Ui, state: &mut State, rect: Rect) {
                 text.deepest,
                 stats.working * 100.0
             ),
+            None,
             text.reduction_tip,
             REDUCTION,
         ),
     ];
     let height = rect.height() / 3.0;
-    for (index, (label, value, tip, color)) in lines.into_iter().enumerate() {
+    for (index, (label, value, change, tip, color)) in lines.into_iter().enumerate() {
         let line = Rect::from_min_size(rect.min + vec2(0.0, index as f32 * height), vec2(rect.width(), height));
         ui.interact(line, ui.id().with(("stat", index)), Sense::hover())
             .on_hover_text(tip);
@@ -721,13 +749,22 @@ fn draw_stats(ui: &mut egui::Ui, state: &mut State, rect: Rect) {
             FontId::proportional(9.5),
             TEXT_DIM,
         );
-        painter.text(
+        let drawn = painter.text(
             line.left_bottom() + vec2(12.0, -9.0),
             Align2::LEFT_CENTER,
             value,
             FontId::proportional(11.5),
             color,
         );
+        if let Some((change, color)) = change {
+            painter.text(
+                pos2(drawn.right() + 10.0, drawn.center().y),
+                Align2::LEFT_CENTER,
+                change,
+                FontId::proportional(12.5),
+                color,
+            );
+        }
     }
 }
 
@@ -804,6 +841,36 @@ fn goals(ui: &mut egui::Ui, setter: &ParamSetter, state: &mut State, origin: Pos
         }
         x += width + 8.0;
     }
+    // Everything off, to judge by ear.
+    let bypass = &state.params.bypass;
+    let rect = Rect::from_min_size(pos2(origin.x + 656.0, origin.y), vec2(98.0, 28.0));
+    if bypass_button(ui, rect, text.bypass, bypass.value())
+        .on_hover_text(text.bypass_tip)
+        .clicked()
+    {
+        set(setter, bypass, !bypass.value());
+    }
+}
+
+/// Like the other buttons, but lit in the colour of a warning: the plugin does nothing while on.
+fn bypass_button(ui: &mut egui::Ui, rect: Rect, label: &str, on: bool) -> egui::Response {
+    let response = ui.interact(rect, ui.id().with("bypass"), Sense::click());
+    let fill = match (on, response.hovered()) {
+        (true, false) => THRESHOLD,
+        (true, true) => mix(THRESHOLD, Color32::WHITE, 0.15),
+        (false, true) => BUTTON_HOVER,
+        (false, false) => BUTTON,
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 6.0, fill);
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(12.5),
+        if on { FACE } else { TEXT },
+    );
+    response
 }
 
 /// Wheel notches turned over a control during this frame.
