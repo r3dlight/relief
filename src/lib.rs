@@ -1,3 +1,4 @@
+#![allow(semicolon_in_expressions_from_non_local_macros)] // nih-plug's VST3 macro
 //! Relief: a compressor that shows what it does. The waveform that goes in, the one that comes out
 //! and the gain taken off scroll together, with the threshold and its knee drawn over them.
 
@@ -402,7 +403,7 @@ impl Default for Relief {
 impl Plugin for Relief {
     const NAME: &'static str = "Relief";
     const VENDOR: &'static str = "r3dlight";
-    const URL: &'static str = "";
+    const URL: &'static str = "https://github.com/r3dlight/relief";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 

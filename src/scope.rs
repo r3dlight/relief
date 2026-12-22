@@ -924,7 +924,7 @@ mod stats_tests {
             let power = |samples: &[f32]| samples.iter().map(|x| (x * x) as f64).sum::<f64>() / samples.len() as f64;
             let mean = power(dry);
             let (mut low_in, mut low_out, mut count) = (0.0, 0.0, 0);
-            for (a, b) in dry.chunks_exact(12).zip(wet.chunks_exact(12)) {
+            for (a, b) in dry.as_chunks::<12>().0.iter().zip(wet.as_chunks::<12>().0) {
                 if power(a) < mean * 0.25 && power(a) > 1e-7 {
                     low_in += power(a);
                     low_out += power(b);

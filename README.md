@@ -5,110 +5,201 @@
 *English · [Français](README.fr.md)*
 
 A **compressor that shows what it does**, as a CLAP and VST3 plugin for Linux. The wave that goes
-in, the one that comes out and the gain taken off scroll together; the threshold and its knee are
-drawn in the wave and set there with the mouse. Compress by sight, then check by ear.
+in, the wave that comes out and the gain taken off scroll together; the threshold and its knee are
+drawn in the wave and set there with the mouse. The whole picture is redrawn the moment a control is
+turned. You compress by eye, then check by ear.
 
-![The interface of Relief](docs/relief.png)
+![The Relief interface](docs/relief.png)
 
-## What you see
+How to use it is in the user manual: [English](docs/MANUAL.md), [French](docs/MANUEL.fr.md).
 
-**The whole wave on screen follows the controls in real time.** The plugin keeps the last seconds
-of the sound that came in and works out what the compressor does to them with the controls as they
-are now: turning the threshold, the attack, the release, the ratio, the knee or the gain redraws the
-whole output wave and the reduction curve at once, not only the sound to come. With **Freeze**, the
+## Project status
+
+Relief is new: this is its first version.
+
+What has been verified so far:
+
+- By the automated tests: the curve and its knee, the attack, hold and release times, the three
+  styles at their hardest settings, the look-ahead, the detector filter, the lift of the valleys,
+  the blend, listening to what is taken off, the bypass, the independence from the buffer size,
+  samples that are not numbers.
+- By the same tests, against the sound as really processed, sample by sample: that the wave on
+  screen shows what the compressor does, and that the figures for peaks, valleys and reduction are
+  right.
+- The interface, on screenshots of the standalone binary, in English and in French.
+
+**Not yet tried in a host, not yet listened to on real music, and no mouse gesture has been tried.**
+The CLAP build has not been run through clap-validator on a development machine; the continuous
+integration does it.
+
+### What Relief will not do
+
+- **Set the output level for you.** There is no automatic make-up gain, and the bypass does not
+  match levels. The figures before › after are there to set the gain by hand.
+- **Multiband, mid/side or an external detector input.** Both channels always get the same gain.
+- **True-peak limiting.** The look-ahead is a plain delay and peaks are sample peaks.
+
+## Features
+
+**The whole wave on screen follows the controls in real time.** The plugin keeps the last seconds of
+the input and works out again what the compressor does to them with the controls as they are now:
+turning the threshold, the attack, the release, the ratio, the knee or the gain redraws all of the
+output wave and of the reduction curve at once, not only the sound to come. With **Freeze**, the
 wave stays in place and you set the controls on a fixed passage.
 
-- **The input wave in grey, the output wave in blue over it.** The grey that rises above the blue is
-  what the compressor took off: shaved peaks show one by one.
+- **The input wave in grey, the output wave in blue on top.** Grey that sticks out of the blue is
+  what the compressor took off: the shaved peaks show one by one.
 - **The gain reduction in orange**, at the top, on the same time scale: how fast the gain goes down
   (attack) and comes back (release) against the notes.
 - **The threshold in yellow**, with the band of the **knee** around it. Dragging up and down in the
   wave puts the threshold where the pointer is; the wheel moves it by half a decibel, Ctrl + wheel
   sets the ratio.
-- **The curve** of output against input, with a dot that follows the sound.
+- **The transfer curve**, with a dot that follows the sound.
 - **Peaks and valleys** over the length shown, before › after all the controls, and how far each
-  goes up (green) or down (orange): what the settings do to the highest peak, and to the valleys
-  (what plays 6 dB or more under the average level). They follow a control the moment it is turned.
-  Below them, the reduction (mean, deepest, share of the time the compressor works).
-- **Bypass**: lets the sound through as it came in, to judge by ear; the controls stay as they are
-  and the wave shows the sound untouched. The delay of the look-ahead is kept so that nothing jumps
-  in time. The level is not matched: a compressed sound with make-up gain is louder or quieter than
-  the bypassed one, and the ear prefers the louder.
-- **The levels** in and out, peak (held 1.5 s) and average over 300 ms as a VU meter reads, and the
-  reduction on a scale of its own. Read to the half decibel.
-- The display covers 3, 6 or 12 seconds, on a linear scale (the wave of an audio editor) or in
-  decibels (quiet sound shows), and can be **frozen** for a close look.
-
-## The controls
-
-- **Threshold, Ratio, Knee, Attack, Release, Gain**: the basics. The ratio runs from 1:1 to 20:1
-  with a lot of travel at the low end (1.05:1, 1.2:1…) and Shift for fine setting.
-- **A warning in the scope** when the valleys go down with the peaks: if the threshold is under the
+  goes up (green) or down (orange). They follow a control the moment it is turned. Below them, the
+  reduction (mean, deepest, share of the time the compressor works).
+- **A warning in the wave** when the valleys go down with the peaks: if the threshold is under the
   valleys, so that everything is turned down, it says by how much and what threshold would leave
-  them alone; if the threshold is right but the gain has no time to come back (3 dB or more still
-  off in the valleys), it says to shorten the release. Valleys are what plays 6 dB or more under
-  the average level of the passage shown.
+  them alone; if the threshold is right but the gain has no time to come back, it says to shorten
+  the release.
+- **Threshold, Ratio, Knee, Attack, Release, Gain.** The ratio goes from 1:1 to 20:1 with most of
+  the travel at the bottom of the scale (1.05:1, 1.2:1…) and Shift for fine setting.
 - **Valleys**: raises what is under the threshold, by up to 12 dB, without touching the peaks
-  (upward compression). The noise floor, far below, is not raised. What is raised shows in green at
-  the bottom of the wave.
-- **Mix**: parallel compression.
-- **Hold, Range** (most reduction allowed), **Look-ahead** (up to 20 ms, made up for by the host),
-  **Detector filter** (keeps the lows out of the detector).
-- **Release at the tempo**: the release lasts a note (1/32 to 1/2) at the tempo of the project.
-- **Hear what's cut**: plays what the compressor takes off.
-- **There is no automatic gain.** The output gain is set by hand; the before › after figures are
-  there to decide it.
+  (upward compression). The noise floor, far below, is not raised.
+- **Mix** (parallel compression), **Hold**, **Range** (the most reduction), **Look-ahead** (up to
+  20 ms, compensated by the host), **Detector filter** (keeps the lows out of the detector).
+- **Three styles**: **Clean** reads the peaks and does exactly what the controls say; **Velvet**
+  reads the average level and gives part of a long reduction back slowly; **Vintage** listens to its
+  own output, as old compressors did.
+- **Six goals** (Tame peaks, Even out a voice, Punch, Glue a bus, Thicken, Limit): a goal chooses
+  the style and the controls, and puts the threshold from the sound measured.
+- **Release at tempo**: the release lasts a note (1/32 to 1/2) at the tempo of the project.
+- **Bypass**, with a 20 ms fade, and **Listen to what is taken off**.
+- **Meters** in and out, peak (held 1.5 s) and average over 300 ms as a VU meter reads, and the
+  reduction on its own scale. Readings and steps to the half decibel.
+- The display covers 3, 6 or 12 seconds, on a linear scale or in decibels.
+- **No automatic gain.**
+- Interface in English and in French, following the language of the system.
 
-### Three styles
+## Compatibility
 
-- **Clean**: reads the peaks of the input and does exactly what the controls say. Each crest of the
-  wave is held for 3 ms, so that a steady tone gets a steady gain.
-- **Velvet**: reads the average level; after a long or deep reduction, part of it is given back
-  slowly, so the level does not pump.
-- **Vintage**: listens to its own output, as old compressors did; the attack is rounder.
+Relief is a CLAP and VST3 plugin, so in principle it runs in any host that loads one of these
+formats. **It has not been tried in any host yet.** Everything below follows from the formats each
+host accepts and still has to be checked. Reports are welcome.
 
-### Six goals
+**Operating systems**
 
-**Tame the peaks, Even out a voice, Punch, Glue a bus, Thicken, Limit.** A goal picks the style and
-the controls, and **places the threshold from the sound measured** over the length shown (between
-its average level and its peaks, depending on the goal). Play the track first. These are starting
-points: the gain stays yours.
+- **Linux x86-64** is the only system it has been built on. X11 or XWayland is required.
+- **Windows and macOS** are supported by the framework the plugin is built on (nih-plug), and the
+  code has nothing specific to Linux, but it has never been built or run there.
 
-## Install
+**Hosts that should work**
 
-Rust is needed and, to build, the X11 and OpenGL development packages of the distribution.
+| Host | Systems | Format |
+|---|---|---|
+| Bitwig Studio | Linux, Windows, macOS | CLAP or VST3 |
+| Reaper | Linux, Windows, macOS | CLAP or VST3 |
+| Ardour, Mixbus | Linux, Windows, macOS | VST3 |
+| Qtractor, Zrythm | Linux | CLAP or VST3 |
+| Renoise, Tracktion Waveform | Linux, Windows, macOS | VST3 |
+
+**What the plugin needs from the host**
+
+- **The tempo**, optionally, for the release at tempo. Without it the release knob is used.
+- **Delay compensation**, when the look-ahead is used. The plugin reports its delay; changing the
+  look-ahead while playing changes it, and the host may interrupt the sound for an instant.
+- Nothing else.
+
+## Installation
+
+### From a release
+
+Each release on the [releases page](https://github.com/r3dlight/relief/releases/latest) carries an
+archive for Linux x86-64, built on Ubuntu 22.04, with both plugins, an installation script and the
+manuals. Download it, then:
 
 ```sh
-cargo xtask bundle relief --release      # target/bundled/Relief.clap and Relief.vst3
-cp packaging/install.sh target/bundled/
-target/bundled/install.sh                # the CLAP plugin, into ~/.clap
+tar xzf Relief-*-linux-x86_64.tar.gz
+cd Relief-*-linux-x86_64
+./install.sh
 ```
 
-To see the interface without a host: `RELIEF_DEMO=1 cargo run --release -- --backend dummy`.
+The script copies the CLAP plugin to `~/.clap`. For a host that only supports VST3, run
+`./install.sh vst3` instead, which copies the VST3 plugin to `~/.vst3`. `./install.sh uninstall`
+removes both. Then rescan the plugins in the host. The plugin needs X11 or XWayland, and OpenGL.
 
-## State of the project
+The rest of this section is about building from source.
 
-Relief is brand new. Checked by the automatic tests: the curve and its knee, the attack, hold and
-release times, the three styles, the look-ahead, the detector filter, the valleys, how closely the wave on screen follows the real processing, the blend,
-hearing what is cut, independence from the buffer size, invalid samples, the measures of the
-display. The interface was checked on captures of the standalone binary, in French and in English.
+### Requirements
 
-**Not tried in a host yet, not listened to on real music yet, and no mouse gesture has been tried.**
+- Linux x86-64 with X11 or XWayland, and OpenGL.
+- [Rust](https://rustup.rs) and Cargo, version 1.88 or later. The stable toolchain is enough
+  (checked with Rust 1.100).
+- The following development packages (Debian, Ubuntu, Pop!_OS names):
 
-Known limits:
+```sh
+sudo apt install build-essential pkg-config \
+    libx11-dev libx11-xcb-dev libxcursor-dev libxcb1-dev libxcb-icccm4-dev libxcb-dri2-0-dev \
+    libxkbcommon-dev libgl-dev libasound2-dev libjack-jackd2-dev
+```
+
+`libasound2-dev` and `libjack-jackd2-dev` are only needed by the standalone binary.
+
+### Building
+
+```sh
+cargo xtask bundle relief --release
+```
+
+The plugins are created in `target/bundled/`: `Relief.clap` and `Relief.vst3`.
+
+### Installing
+
+```sh
+mkdir -p ~/.clap && cp target/bundled/Relief.clap ~/.clap/
+# or, for a host that only supports VST3:
+mkdir -p ~/.vst3 && cp -r target/bundled/Relief.vst3 ~/.vst3/
+```
+
+Install only one of the two formats to avoid duplicates in the host's list, then rescan plugins.
+
+## Usage
+
+The [user manual](docs/MANUAL.md) covers everything; in short:
+
+1. Put Relief on a track and start playback.
+2. Click a goal, or set the style and the controls yourself.
+3. Drag in the wave to move the threshold; click **Freeze** to work on a fixed passage.
+4. Read **Peaks** and **Valleys**: orange goes down, green goes up.
+5. Set the output **Gain** by hand, then compare with **Bypass**.
+
+| Gesture | Effect |
+|---|---|
+| Drag up and down in the wave | Sets the threshold where the pointer is |
+| Wheel over the wave | Threshold, half a decibel per notch |
+| Ctrl + wheel over the wave | Ratio |
+| Drag a knob, Shift for fine | Sets it |
+| Wheel over a knob | One step |
+| Double-click a knob | Back to its default |
+
+The language follows the system and can be changed with the **FR** / **EN** button; the choice is
+saved with the project.
+
+## Current limitations
 
 - The look-ahead is a plain delay of the sound: the gain starts going down before the peak, but
-  nothing guarantees it has reached the threshold in time. It is not an exact peak limiter.
+  nothing guarantees it has reached the threshold in time. This is not an exact peak limiter.
 - No oversampling: a very short attack with a lot of reduction can alias.
 - The peaks measured are sample peaks, not true peaks between samples.
-- Changing the look-ahead while playing can click.
 - Both channels always get the same gain; no mid/side mode, no external detector input.
 - The wave on screen is worked out from a trace of the sound at 4,000 points per second. It follows
   the real processing to about a tenth of a decibel on average (measured on bursts of a low tone, a
   high tone and noise, in the three styles); it can be up to two decibels off for an instant, at
-  the start of a hit, with an attack of 1 ms or more. Under 1 ms the gain moves faster than a
-  point of the trace lasts: on a click, one point can be many decibels off. The
-  meters measure the sound as really processed.
+  the start of a hit, with an attack of 1 ms or more. Under 1 ms the gain moves faster than a point
+  of the trace lasts: on a click, one point can be many decibels off. The meters measure the sound
+  as really processed.
+- The highest output peak given in **Peaks** comes from that picture: it can be up to three quarters
+  of a decibel off. The other figures agree with the real output to half a decibel or better.
 - A change of the detector filter only applies to the sound to come, not to the wave already on
   screen.
 - The look-ahead has no effect in the Vintage style.
@@ -119,20 +210,135 @@ Known limits:
   than the knob says, the more so the higher the ratio (about 27 ms for 100 ms at 4:1).
 - With look-ahead, the gain waits that long before it comes back, so that the end of a note keeps
   its gain: the release starts later by the look-ahead.
-- Valleys takes its gain away the moment a peak passes the foot of the knee. On dense sound whose
-  peaks sit just under the knee, that works as a limiter: listen before trusting it.
+- **Valleys** takes its gain away the moment a peak passes the foot of the knee. On dense sound
+  whose peaks sit just under the knee, that works as a limiter: listen before trusting it.
 - The detector reads nothing above +18 dBFS.
 - Changing the look-ahead, or going to or from Vintage with look-ahead on, changes the latency: the
   host may interrupt the sound for an instant.
-- The display is redrawn continuously.
+- The bypass does not match levels.
+- The window is redrawn continuously and cannot be resized.
 
-## To do
+## Development
 
-- Try it in Bitwig Studio and tune the styles and the goals by ear.
-- Validate the CLAP plugin with clap-validator.
-- Level-matched comparison with and without, exact look-ahead, oversampling, bar lines on the wave
-  at the tempo of the host, external detector input.
+### Code layout
 
-## License
+| Path | Content |
+|---|---|
+| `src/compress.rs` | The compressor: curve and knee, detector (level, attack, hold, release, the three styles, the lift of the valleys), look-ahead, make-up gain, blend, bypass. |
+| `src/scope.rs` | The trace of the input kept by the audio thread, the picture worked out from it for the display, and the figures (peaks, valleys, reduction, the warning). |
+| `src/goals.rs` | The six goals and where each puts the threshold. |
+| `src/lib.rs` | The plugin: parameters, processing, meters, CLAP and VST3 export. |
+| `src/editor.rs` | The interface. |
+| `src/i18n.rs` | The texts, in English and in French. |
+| `src/main.rs` | The standalone binary, to work on the interface without a host. |
+| `docs/` | User manuals (`MANUAL.md`, `MANUEL.fr.md`), their HTML build (`build-html.sh`, `manual.css`, `links.lua`, output in `html/`), logo and screenshots. |
+| `packaging/install.sh` | The installation script shipped in the release archive. |
+| `xtask/` | The bundling command (`cargo xtask bundle`). |
 
-GPL-3.0-or-later, see [LICENSE](LICENSE).
+### How it works
+
+- **The gain** is worked out in decibels, feed-forward in Clean and Velvet: level, curve with a
+  soft knee, then a one-pole glide for the attack and another for the release, each covering 90 %
+  of a step in the time shown. Clean reads the crests of the wave, each held 3 ms; Velvet and
+  Vintage read the average level over 8 ms.
+- **Velvet** adds a slow envelope that holds on to half of a long reduction and lets go of it six
+  times more slowly.
+- **Vintage** feeds its own gain back into the level it reads. The curve is solved for that loop,
+  so the sound settles on the same curve as in the other styles, knee included.
+- **The lift of the valleys** goes by the average level of the input as it is (not of what the
+  detector filter leaves), comes up at the pace of the release and is capped at once by the crest
+  of the wave, so that a peak is never lifted.
+- **The picture.** The audio thread writes a trace of the input, 4,000 steps per second, into a
+  ring of atomic cells: no lock, no allocation. The interface reads the last 13.5 seconds and runs
+  the same detector over them with the controls as they are. While nothing but time moves, only the
+  new steps are worked out.
+- **Nothing in the audio path allocates or locks**; a debug build aborts if it does.
+
+### Tests
+
+```sh
+cargo test --lib
+```
+
+### Validation
+
+The continuous integration runs [clap-validator](https://github.com/free-audio/clap-validator) on
+the CLAP build, leaving out `state-invalid-random`, which feeds the plugin a megabyte of random
+bytes as its state: nih-plug tries to allocate the length announced there and the process aborts.
+The fault is in the framework and only shows with a damaged project file.
+
+```sh
+clap-validator validate target/bundled/Relief.clap --only-failed --exclude state-invalid-random
+```
+
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on every push and pull request, on Linux x86-64. It checks the
+formatting and the lints, runs the tests, bundles the plugins, validates the CLAP build and uploads
+an archive with both plugins, the installation script, the licence, the READMEs and the HTML
+manuals. Pushing a tag such as `v0.1.0`, which must match the version in `Cargo.toml`, also
+publishes a release with that archive and its checksum:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+### The manuals
+
+`docs/MANUAL.md` and `docs/MANUEL.fr.md` are the sources. After changing them, rebuild the HTML
+pages shipped in the release archive (requires pandoc):
+
+```sh
+docs/build-html.sh
+```
+
+### Working on the interface without a host
+
+The standalone binary reads an environment variable to start in a given state:
+
+```sh
+RELIEF_DEMO=1      cargo run --release -- -b dummy   # a drum and a held note, compressed
+RELIEF_DEMO=low    cargo run --release -- -b dummy   # threshold far too low: the warning
+RELIEF_DEMO=bypass cargo run --release -- -b dummy   # bypassed
+```
+
+Without `-b dummy`, it connects to JACK or ALSA. `--dpi-scale 0.94` makes the window a little
+smaller, which is how the screenshots were taken.
+
+### Translating
+
+All interface texts live in `src/i18n.rs`, one `Strings` structure per language. The compiler
+rejects an incomplete translation. To try a language without changing the system's:
+
+```sh
+LC_ALL=fr_FR.UTF-8 RELIEF_DEMO=1 cargo run --release -- -b dummy
+```
+
+The documentation lives in files that must be kept in sync: `README.md` and `docs/MANUAL.md`
+(English), `README.fr.md` and `docs/MANUEL.fr.md` (French).
+
+### To do
+
+- Try the plugin in Bitwig Studio and in other hosts, in both formats, and tune the styles and the
+  goals by ear.
+- A comparison at matched loudness, an exact look-ahead, oversampling, bar lines on the wave at the
+  tempo of the host, an external detector input.
+- Fill in the contact in `src/lib.rs` (`EMAIL`). The vendor (`r3dlight`) and the CLAP identifier
+  (`org.r3dlight.relief`) are set; the identifier must not change any more, or existing projects
+  will no longer find the plugin.
+
+## Licence
+
+Relief is distributed under the **GPL version 3 or later**. The text is in [LICENSE](LICENSE). This
+choice follows from the VST3 export, because the VST3 bindings used by nih-plug are under the
+GPLv3.
+
+## Acknowledgements
+
+- [nih-plug](https://github.com/robbert-vdh/nih-plug) by Robbert van der Helm, for the plugin
+  framework and the CLAP and VST3 export.
+- [egui](https://github.com/emilk/egui) and
+  [egui-baseview](https://github.com/BillyDM/egui-baseview) for the interface.
+- D. Giannoulis, M. Massberg and J. D. Reiss, "Digital Dynamic Range Compressor Design — A Tutorial
+  and Analysis", *Journal of the Audio Engineering Society*, 2012.
