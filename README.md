@@ -95,9 +95,12 @@ below follows from the formats each host accepts and still has to be checked. Re
 
 **Operating systems**
 
-- **Linux x86-64** is the only system it has been built on. X11 or XWayland is required.
-- **Windows and macOS** are supported by the framework the plugin is built on (nih-plug), and the
-  code has nothing specific to Linux, but it has never been built or run there.
+- **Linux x86-64** is the only system it has been run on. X11 or XWayland is required.
+- **Windows x86-64 and macOS** (Intel and Apple processors) are built by the continuous
+  integration, which also runs the tests and clap-validator there. Nobody has opened these builds
+  in a host or seen their window. The interface starts in English there, as the language of the
+  system is read the Linux way; the **FR** / **EN** button works. The macOS build is not signed by
+  an Apple developer.
 
 **Hosts that should work**
 
@@ -133,6 +136,17 @@ cd Relief-*-linux-x86_64
 The script copies the CLAP plugin to `~/.clap`. For a host that only supports VST3, run
 `./install.sh vst3` instead, which copies the VST3 plugin to `~/.vst3`. `./install.sh uninstall`
 removes both. Then rescan the plugins in the host. The plugin needs X11 or XWayland, and OpenGL.
+
+Releases after 0.1.0 also carry a zip archive for Windows and one for macOS, with both plugins and
+the manuals, to be copied by hand. Install only one of the two formats.
+
+| System | CLAP | VST3 |
+|---|---|---|
+| Windows | `C:\Program Files\Common Files\CLAP` | `C:\Program Files\Common Files\VST3` |
+| macOS | `~/Library/Audio/Plug-Ins/CLAP` | `~/Library/Audio/Plug-Ins/VST3` |
+
+On macOS, if the system refuses to load the plugin, run `xattr -dr com.apple.quarantine` on the
+copied bundle.
 
 The rest of this section is about building from source.
 
@@ -286,11 +300,14 @@ clap-validator validate target/bundled/Relief.clap --only-failed \
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` runs on every push and pull request, on Linux x86-64. It checks the
+`.github/workflows/ci.yml` runs on every push and pull request. On Linux x86-64 it checks the
 formatting and the lints, runs the tests, bundles the plugins, validates the CLAP build and uploads
 an archive with both plugins, the installation script, the licence, the READMEs and the HTML
-manuals. Pushing a tag such as `v0.1.0`, which must match the version in `Cargo.toml`, also
-publishes a release with that archive and its checksum:
+manuals. On Windows x86-64 and on macOS (one bundle for Intel and Apple processors) it runs the
+tests, bundles, validates and uploads a zip archive. Pushing a tag such as `v0.1.0`, which must
+match the version in `Cargo.toml`, also publishes a release with these archives and their
+checksums. The Linux build decides: if Windows or macOS fails, the release goes out without that
+archive.
 
 ```sh
 git tag v0.1.0
