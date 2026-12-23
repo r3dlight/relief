@@ -8,7 +8,7 @@ pub mod goals;
 pub mod i18n;
 pub mod scope;
 
-use compress::{Compressor, Settings, Style};
+use compress::{Compressor, Padding, Settings, Style};
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
 use scope::{Collector, Scope};
@@ -376,8 +376,8 @@ pub struct Relief {
     meters: Arc<Meters>,
     scope: Arc<Scope>,
     compressor: Compressor,
+    padding: Padding,
     collector: Collector,
-    latency: u32,
     /// Mean square in and out, over [`METER_SECONDS`].
     powers: [f32; 2],
     demo: DemoSource,
@@ -391,8 +391,8 @@ impl Default for Relief {
             meters: Arc::new(Meters::default()),
             scope: Arc::new(Scope::default()),
             compressor: Compressor::new(48_000.0),
+            padding: Padding::new(48_000.0),
             collector: Collector::new(48_000.0),
-            latency: 0,
             powers: [0.0; 2],
             demo: DemoSource { time: 0.0, noise: 1 },
             sample_rate: 48_000.0,
@@ -440,15 +440,17 @@ impl Plugin for Relief {
         self.sample_rate = buffer_config.sample_rate as f64;
         self.compressor = Compressor::new(self.sample_rate);
         self.compressor.reset();
+        self.padding = Padding::new(self.sample_rate);
         self.collector = Collector::new(self.sample_rate);
-        let settings = self.params.settings(0.0);
-        self.latency = self.compressor.latency(&settings) as u32;
-        context.set_latency_samples(self.latency);
+        // Always the longest look-ahead, whatever the control says: the delay of a plugin must not
+        // change while it runs. [`Padding`] makes up for the look-ahead that is not used.
+        context.set_latency_samples(Padding::total(self.sample_rate) as u32);
         true
     }
 
     fn reset(&mut self) {
         self.compressor.reset();
+        self.padding.reset();
     }
 
     fn process(
@@ -461,12 +463,6 @@ impl Plugin for Relief {
             self.meters.bpm.store(bpm as f32, Ordering::Relaxed);
         }
         let settings = self.params.settings(self.meters.bpm.load(Ordering::Relaxed));
-        // The look-ahead delays the sound: the host is told, so that it shifts the track back.
-        let latency = self.compressor.latency(&settings) as u32;
-        if latency != self.latency {
-            self.latency = latency;
-            context.set_latency_samples(latency);
-        }
 
         let channels = buffer.as_slice();
         if DEMO.load(Ordering::Relaxed) {
@@ -477,6 +473,10 @@ impl Plugin for Relief {
                 }
             }
         }
+
+        // The sound is late by the longest look-ahead in all: what the look-ahead does not use here.
+        let unused = Padding::total(self.sample_rate).saturating_sub(self.compressor.latency(&settings));
+        self.padding.process(channels, unused);
 
         let (collector, scope) = (&mut self.collector, &*self.scope);
         let (mut reduction, mut input_peak, mut output_peak) = (0f32, 0f32, 0f32);

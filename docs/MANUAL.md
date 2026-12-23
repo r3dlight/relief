@@ -99,7 +99,7 @@ bring it back to its default.
 | **Mix** | 0 to 100 % | Blend of the compressed sound with the sound as it came (parallel compression). |
 | **Hold** | 0 to 500 ms | Time the gain waits before it starts to come back. |
 | **Range** | 1 to 60 dB | The most gain that may be taken off. |
-| **Look-ahead** | 0 to 20 ms | Delays the sound so that the gain is already going down when a peak arrives. The host compensates the delay. |
+| **Look-ahead** | 0 to 20 ms | The gain is already going down when a peak arrives. The plugin always delays the sound by 20 ms, whatever this control says; the host compensates. |
 | **Det. filter** | off, 20 to 500 Hz | Keeps the lows out of the detector, so that a bass or a kick does not pull the gain down. |
 
 Attack and release are the time the gain takes to cover 90 % of the way.
@@ -130,7 +130,7 @@ the track play a few seconds first. The output gain is never touched.
 | **Punch** | Clean | 4:1 | 30 / 90 ms | lower third | The slow attack lets the hit through, then the body is pulled down. |
 | **Glue a bus** | Vintage | 2:1, wide knee | 30 / 300 ms | halfway | A few decibels, slowly: the tracks of the group move together. Lows under 100 Hz kept out. |
 | **Thicken** | Clean | 10:1 | 2 / 80 ms, mix 40 % | under the average | Crushed hard and blended under the untouched sound, which keeps its peaks. |
-| **Limit** | Clean | 20:1 | 0.3 / 80 ms, look-ahead 3 ms | near the peaks | Nothing gets past. Adds 3 ms of delay, compensated by the host. |
+| **Limit** | Clean | 20:1 | 0.3 / 80 ms, look-ahead 3 ms | near the peaks | Nothing gets past. |
 
 A goal stays lit as long as its controls are untouched; the threshold may be moved freely.
 
@@ -189,7 +189,7 @@ wave so that only the peaks are caught, **Valleys** at 3 to 9 dB, then read **Pe
 
 - **Bypass** lets the sound through as it came in. The controls stay as they are, the wave shows
   the sound untouched and "BYPASS" is written at the top of it. Going in and out is a 20 ms fade,
-  with no click. The delay of the look-ahead is kept, so nothing jumps in time.
+  with no click. The 20 ms delay of the plugin is kept, so nothing jumps in time.
 
   ![Relief bypassed](relief-bypass.png)
 
@@ -254,8 +254,9 @@ about a tenth of a decibel on average. See [Known limitations](#known-limitation
 **The picture did not change when I moved the detector filter.** A change of the detector filter
 only applies to the sound to come, not to the wave already on screen.
 
-**The sound stops for an instant when I turn the look-ahead.** The delay of the plugin changes and
-the host has to realign the track. Set the look-ahead while stopped, or leave it.
+**The sound is late when I play through the plugin.** Relief always delays the sound by 20 ms, the
+longest look-ahead, so that its delay never changes while playing. The host makes up for it on
+recorded tracks; on an instrument played live through the plugin it is heard.
 
 **The peak after compression goes down less than the reduction says.** With a slow attack, the
 highest peak of the output is the start of the hit, which gets through before the gain is down.
@@ -271,7 +272,7 @@ two formats: Reaper, Ardour, Qtractor, Zrythm, Renoise, Tracktion Waveform. See 
 [README](https://github.com/r3dlight/relief#compatibility) for the details.
 
 The plugin needs nothing special from the host. It uses the tempo, if the host gives one, for the
-release at tempo, and it reports its delay when the look-ahead is used.
+release at tempo, and it reports its delay, always 20 ms.
 
 ## Known limitations
 

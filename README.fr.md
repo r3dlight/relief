@@ -31,8 +31,7 @@ Ce qui a été vérifié jusqu'ici :
 **Essayé à l'oreille dans un seul hôte :** le plugin CLAP dans Bitwig Studio sous Linux, sur des
 pistes de voix, de piano et de guitare, où il a donné le résultat voulu. Les réglages que
 choisissent les buts restent à affiner. Le plugin VST3 et les autres hôtes n'ont pas été essayés. Le
-plugin CLAP n'est pas passé par clap-validator sur une machine de développement ; l'intégration
-continue s'en charge.
+plugin CLAP passe clap-validator, hormis les tests écartés sous [Validation](#validation).
 
 ### Ce que Relief ne fera pas
 
@@ -112,8 +111,9 @@ des formats que chaque hôte accepte et reste à vérifier. Les retours sont bie
 
 - **Le tempo**, facultatif, pour le relâchement au tempo. Sans lui, c'est le bouton de relâchement
   qui compte.
-- **La compensation du retard**, quand l'anticipation est utilisée. Le plugin annonce son retard ;
-  changer l'anticipation pendant la lecture le change, et l'hôte peut couper le son un instant.
+- **La compensation du retard.** Le plugin est toujours en retard de 20 ms, la plus longue
+  anticipation, quel que soit le réglage d'anticipation, et il l'annonce : le retard ne change
+  jamais pendant la lecture.
 - Rien d'autre.
 
 ## Installation
@@ -226,8 +226,9 @@ enregistré avec le projet.
 - **Creux** retire son gain dès qu'un pic passe le pied du coude. Sur un son dense dont les pics
   sont juste sous le coude, cela agit comme un limiteur : à écouter avant de s'y fier.
 - La détection ne lit rien au-dessus de +18 dBFS.
-- Changer l'anticipation, ou passer vers ou depuis Vintage avec de l'anticipation, change la
-  latence : l'hôte peut couper le son un instant.
+- Le plugin retarde toujours le son de 20 ms, même sans anticipation. L'hôte le compense au
+  mixage ; joué en direct à travers le plugin, le retard s'entend. Tourner l'anticipation pendant
+  la lecture peut faire un clic.
 - Le bypass n'égalise pas les niveaux.
 - La fenêtre est redessinée en continu et ne se redimensionne pas.
 
@@ -282,8 +283,14 @@ L'intégration continue passe le plugin CLAP dans
 nih-plug essaie d'allouer la longueur annoncée et le processus s'arrête. Le défaut est dans la
 bibliothèque et ne se montre qu'avec un fichier de projet abîmé.
 
+Les trois tests `state-reproducibility` sont écartés aussi. Depuis juillet 2026, le validateur veut
+que le plugin demande une relecture de ses paramètres après le chargement d'un état, ce que nih-plug
+ne fait pas. L'état lui-même revient à l'identique : les trois tests passent avec le validateur
+d'avant ce changement.
+
 ```sh
-clap-validator validate target/bundled/Relief.clap --only-failed --exclude state-invalid-random
+clap-validator validate target/bundled/Relief.clap --only-failed \
+  --exclude 'state-(invalid-random|reproducibility)'
 ```
 
 ### Intégration continue

@@ -102,7 +102,7 @@ double-cliquer un bouton pour le remettre à sa valeur par défaut.
 | **Mix** | 0 à 100 % | Mélange du son compressé avec le son tel qu'il est entré (compression parallèle). |
 | **Maintien** | 0 à 500 ms | Temps que le gain attend avant de commencer à remonter. |
 | **Plage** | 1 à 60 dB | Le gain maximal qui peut être retiré. |
-| **Anticipation** | 0 à 20 ms | Retarde le son pour que le gain descende déjà quand un pic arrive. L'hôte compense le retard. |
+| **Anticipation** | 0 à 20 ms | Le gain descend déjà quand un pic arrive. Le plugin retarde toujours le son de 20 ms, quel que soit ce réglage ; l'hôte compense. |
 | **Filtre dét.** | coupé, 20 à 500 Hz | Tient les graves hors de la détection, pour qu'une basse ou une grosse caisse ne tire pas le gain vers le bas. |
 
 L'attaque et le relâchement sont le temps que met le gain à faire 90 % du chemin.
@@ -134,7 +134,7 @@ piste quelques secondes d'abord. Le gain de sortie n'est jamais touché.
 | **Punch** | Net | 4:1 | 30 / 90 ms | tiers inférieur | L'attaque lente laisse passer la frappe, puis le corps est tiré vers le bas. |
 | **Coller un bus** | Vintage | 2:1, coude large | 30 / 300 ms | à mi-chemin | Quelques décibels, lentement : les pistes du groupe bougent ensemble. Graves sous 100 Hz tenus à l'écart. |
 | **Épaissir** | Net | 10:1 | 2 / 80 ms, mix 40 % | sous le niveau moyen | Écrasé fort et mélangé sous le son intact, qui garde ses pics. |
-| **Limiter** | Net | 20:1 | 0,3 / 80 ms, anticipation 3 ms | près des pics | Rien ne dépasse. Ajoute 3 ms de retard, compensé par l'hôte. |
+| **Limiter** | Net | 20:1 | 0,3 / 80 ms, anticipation 3 ms | près des pics | Rien ne dépasse. |
 
 Un but reste allumé tant qu'on ne touche pas à ses réglages ; le seuil peut être déplacé librement.
 
@@ -192,7 +192,7 @@ pour ne prendre que les pics, **Creux** entre 3 et 9 dB, puis lire **Pics** (ora
 
 - **Bypass** laisse passer le son tel qu'il est entré. Les réglages restent en place, l'onde montre
   le son intact et « BYPASS » est écrit en haut. L'entrée et la sortie se font en fondu de 20 ms,
-  sans clic. Le retard de l'anticipation est gardé, donc rien ne saute dans le temps.
+  sans clic. Le retard de 20 ms du plugin est gardé, donc rien ne saute dans le temps.
 
   ![Relief en bypass](relief-bypass.fr.png)
 
@@ -258,8 +258,10 @@ Ils s'accordent à un dixième de décibel environ en moyenne. Voir
 **L'image n'a pas changé quand j'ai bougé le filtre de détection.** Un changement du filtre de
 détection ne vaut que pour le son à venir, pas pour l'onde déjà affichée.
 
-**Le son se coupe un instant quand je tourne l'anticipation.** Le retard du plugin change et l'hôte
-doit recaler la piste. Régler l'anticipation à l'arrêt, ou ne plus y toucher.
+**Le son est en retard quand je joue à travers le plugin.** Relief retarde toujours le son de
+20 ms, la plus longue anticipation, pour que son retard ne change jamais pendant la lecture. L'hôte
+le compense sur les pistes enregistrées ; sur un instrument joué en direct à travers le plugin, il
+s'entend.
 
 **Le pic après compression descend moins que ne dit la réduction.** Avec une attaque lente, le plus
 haut pic de la sortie est le début de la frappe, qui passe avant que le gain soit descendu.
@@ -275,7 +277,7 @@ deux formats : Reaper, Ardour, Qtractor, Zrythm, Renoise, Tracktion Waveform. Vo
 [README](https://github.com/r3dlight/relief/blob/main/README.fr.md#compatibilité) pour le détail.
 
 Le plugin ne demande rien de particulier à l'hôte. Il se sert du tempo, si l'hôte en donne un, pour
-le relâchement au tempo, et il annonce son retard quand l'anticipation est utilisée.
+le relâchement au tempo, et il annonce son retard, toujours de 20 ms.
 
 ## Limites connues
 

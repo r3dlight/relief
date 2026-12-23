@@ -397,6 +397,51 @@ impl Detector {
     }
 }
 
+/// A delay in front of the compressor, which makes up for the look-ahead that is not used: the
+/// plugin is then late by the same time whatever the look-ahead. A host only learns of a new delay
+/// by restarting the processing, so the delay must not follow a control.
+pub struct Padding {
+    lines: [Vec<f32>; 2],
+    write: usize,
+}
+
+impl Padding {
+    /// Delay of the whole plugin, in samples: the longest look-ahead.
+    pub fn total(sample_rate: f64) -> usize {
+        (MAX_LOOKAHEAD_MS * 0.001 * sample_rate).round() as usize
+    }
+
+    pub fn new(sample_rate: f64) -> Self {
+        let length = Self::total(sample_rate) + 1;
+        Self {
+            lines: [vec![0.0; length], vec![0.0; length]],
+            write: 0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        for line in &mut self.lines {
+            line.fill(0.0);
+        }
+    }
+
+    /// Delays a block in place by `delay` samples, the longest look-ahead at most.
+    pub fn process(&mut self, channels: &mut [&mut [f32]], delay: usize) {
+        let count = channels.len().min(2);
+        let length = channels[..count].iter().map(|channel| channel.len()).min().unwrap_or(0);
+        let size = self.lines[0].len();
+        let delay = delay.min(size - 1);
+        for index in 0..length {
+            let read = (self.write + size - delay) % size;
+            for (channel, line) in channels[..count].iter_mut().zip(self.lines.iter_mut()) {
+                line[self.write] = channel[index];
+                channel[index] = line[read];
+            }
+            self.write = (self.write + 1) % size;
+        }
+    }
+}
+
 pub struct Compressor {
     sample_rate: f64,
     /// The detector filter of each channel.
@@ -436,7 +481,8 @@ impl Compressor {
         self.makeup = f64::NAN;
     }
 
-    /// Delay of the output, in samples, for these settings.
+    /// Delay of the output behind the input of the compressor, in samples, for these settings.
+    /// [`Padding`] adds what is missing to the longest look-ahead.
     pub fn latency(&self, settings: &Settings) -> usize {
         // A compressor that listens to its own output cannot look ahead: no use delaying it.
         if settings.style == Style::Vintage {
@@ -1103,6 +1149,39 @@ mod tests {
             assert!(gain > floor, "{style:?}: {gain}");
         }
     }
+    #[test]
+    fn the_whole_is_late_by_the_same_time_whatever_the_look_ahead() {
+        let total = Padding::total(RATE);
+        assert_eq!(total, 960);
+        let input = sine(-6.0, 440.0, 0.5);
+        for style in [Style::Clean, Style::Velvet, Style::Vintage] {
+            for lookahead_ms in [0.0, 0.1, 3.0, 12.5, 20.0] {
+                // Bypassed, what comes out is the sound itself: its delay can be read exactly.
+                let settings = Settings {
+                    style,
+                    lookahead_ms,
+                    bypass: true,
+                    ..Settings::default()
+                };
+                let mut compressor = Compressor::new(RATE);
+                compressor.reset();
+                let mut padding = Padding::new(RATE);
+                let mut output = input.clone();
+                // In blocks of an odd length, as a host may give them.
+                for block in output.chunks_mut(113) {
+                    padding.process(&mut [&mut *block], total - compressor.latency(&settings));
+                    compressor.process(&settings, &mut [&mut *block], |_| {});
+                }
+                assert!(output[..total].iter().all(|&sample| sample == 0.0));
+                assert_eq!(
+                    output[total..],
+                    input[..input.len() - total],
+                    "{style:?} {lookahead_ms}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn bypassed_the_sound_comes_out_as_it_came() {
         let base = Settings {
