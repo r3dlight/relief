@@ -99,11 +99,12 @@ des formats que chaque hôte accepte et reste à vérifier. Les retours sont bie
 **Systèmes**
 
 - **Linux x86-64** est le seul système sur lequel il a tourné. Il faut X11 ou XWayland.
-- **Windows x86-64 et macOS** (processeurs Intel et Apple) sont compilés par l'intégration
-  continue, qui y lance aussi les tests et clap-validator. Personne n'a ouvert ces versions dans un
-  hôte ni vu leur fenêtre. L'interface y démarre en anglais, car la langue du système est lue à la
-  façon de Linux ; le bouton **FR** / **EN** fonctionne. La version macOS n'est pas signée par un
-  développeur Apple.
+- **Windows x86-64** est compilé par l'intégration continue, qui y lance aussi les tests et
+  clap-validator. Personne n'a ouvert cette version dans un hôte ni vu sa fenêtre. L'interface y
+  démarre en anglais, car la langue du système est lue à la façon de Linux ; le bouton **FR** /
+  **EN** fonctionne.
+- **macOS** est pris en charge par la bibliothèque sur laquelle le plugin est construit (nih-plug),
+  et le code n'a rien de propre à un autre système, mais il n'y a jamais été compilé ni lancé.
 
 **Hôtes qui devraient fonctionner**
 
@@ -143,16 +144,9 @@ Le script copie le plugin CLAP dans `~/.clap`. Pour un hôte qui ne connaît que
 retire les deux. Relancer ensuite la recherche des plugins dans l'hôte. Le plugin a besoin de X11
 ou XWayland, et d'OpenGL.
 
-Les releases après la 0.1.0 contiennent aussi une archive zip pour Windows et une pour macOS, avec
-les deux plugins et les manuels, à copier à la main. N'installer qu'un seul des deux formats.
-
-| Système | CLAP | VST3 |
-|---|---|---|
-| Windows | `C:\Program Files\Common Files\CLAP` | `C:\Program Files\Common Files\VST3` |
-| macOS | `~/Library/Audio/Plug-Ins/CLAP` | `~/Library/Audio/Plug-Ins/VST3` |
-
-Sous macOS, si le système refuse de charger le plugin, lancer `xattr -dr com.apple.quarantine` sur
-le bundle copié.
+Les releases après la 0.1.0 contiennent aussi une archive zip pour Windows x86-64, avec les deux
+plugins et les manuels. Copier `Relief.clap` dans `C:\Program Files\Common Files\CLAP`, ou le
+dossier `Relief.vst3` dans `C:\Program Files\Common Files\VST3` : un seul des deux formats.
 
 La suite de cette section concerne la compilation depuis les sources.
 
@@ -317,11 +311,11 @@ clap-validator validate target/bundled/Relief.clap --only-failed \
 `.github/workflows/ci.yml` tourne à chaque push et à chaque pull request. Sur Linux x86-64, il
 vérifie le formatage et les lints, lance les tests, assemble les plugins, valide le plugin CLAP et
 dépose une archive avec les deux plugins, le script d'installation, la licence, les README et les
-manuels en HTML. Sur Windows x86-64 et sur macOS (un seul bundle pour les processeurs Intel et
-Apple), il lance les tests, assemble, valide et dépose une archive zip. Pousser un tag comme
-`v0.1.0`, qui doit correspondre à la version de `Cargo.toml`, publie en plus une release avec ces
-archives et leurs sommes de contrôle. C'est la version Linux qui décide : si Windows ou macOS
-échoue, la release sort sans cette archive.
+manuels en HTML. Sur Windows x86-64, il lance les tests, assemble, valide et dépose une archive
+zip. Pousser un tag comme `v0.1.0`, qui doit correspondre à la version de `Cargo.toml`, publie en
+plus une release avec ces archives et leurs sommes de contrôle. C'est la version Linux qui décide :
+si Windows échoue, la release sort sans son archive. macOS n'est pas compilé : les machines macOS
+hébergées n'étaient pas disponibles quand cela a été essayé.
 
 ```sh
 git tag v0.1.0
