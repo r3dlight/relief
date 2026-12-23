@@ -29,9 +29,10 @@ Ce qui a été vérifié jusqu'ici :
 - L'interface, sur des captures du binaire autonome, en français et en anglais.
 
 **Essayé à l'oreille dans un seul hôte :** le plugin CLAP dans Bitwig Studio sous Linux, sur des
-pistes de voix, de piano et de guitare, où il a donné le résultat voulu. Les réglages que
-choisissent les buts restent à affiner. Le plugin VST3 et les autres hôtes n'ont pas été essayés. Le
-plugin CLAP passe clap-validator, hormis les tests écartés sous [Validation](#validation).
+pistes de voix, de piano et de guitare, où il a donné le résultat voulu. Les buts ont été refaits
+depuis, sur la grille des pics et des creux, et n'ont été vérifiés que par la mesure. Le plugin
+VST3 et les autres hôtes n'ont pas été essayés. Le plugin CLAP passe clap-validator, hormis les
+tests écartés sous [Validation](#validation).
 
 ### Ce que Relief ne fera pas
 
@@ -64,7 +65,8 @@ place et on règle sur un passage fixe.
 - **Un avertissement dans l'onde** quand les creux descendent avec les pics : si le seuil est sous
   les creux, donc que tout est baissé, il dit de combien et quel seuil les laisserait tranquilles ;
   si le seuil est bon mais que le gain n'a pas le temps de remonter, il dit de raccourcir le
-  relâchement.
+  relâchement. Avec une attaque lente, qui vise le corps des notes, il ne parle que si le son est
+  presque toujours au-dessus du seuil.
 - **Seuil, Taux, Coude, Attaque, Relâchement, Gain.** Le taux va de 1:1 à 20:1 avec l'essentiel de
   la course en bas de l'échelle (1,05:1, 1,2:1…) et Maj pour le réglage fin.
 - **Creux** : remonte ce qui est sous le seuil, jusqu'à 12 dB, sans toucher aux pics (compression
@@ -75,8 +77,11 @@ place et on règle sur un passage fixe.
 - **Trois styles** : **Net** lit les crêtes et fait exactement ce que disent les réglages ;
   **Velours** lit le niveau moyen et rend lentement une partie d'une longue réduction ; **Vintage**
   écoute sa propre sortie, comme les compresseurs anciens.
-- **Six buts** (Dompter les pics, Égaliser une voix, Punch, Coller un bus, Épaissir, Limiter) : un
-  but choisit le style et les réglages, et pose le seuil d'après le son mesuré.
+- **Dix buts sur deux rangées**, selon ce qu'ils visent. Les pics, avec un seuil haut et une
+  attaque rapide : Dompter les pics, Régulariser, Épaissir, Éloigner, Limiter. Les creux, avec un
+  seuil bas et une attaque lente : Punch, Moins de pièce, Rapprocher, Groove, Coller un bus. Un but
+  choisit le style et les réglages, et pose le seuil d'après le son mesuré, selon la part du temps
+  que le son passe au-dessus.
 - **Relâchement au tempo** : le relâchement dure une note (1/32 à 1/2) au tempo du projet.
 - **Bypass**, avec un fondu de 20 ms, et **Écouter le retiré**.
 - **Vumètres** d'entrée et de sortie, en crête (tenue 1,5 s) et en moyenne sur 300 ms comme un
@@ -240,7 +245,7 @@ enregistré avec le projet.
 |---|---|
 | `src/compress.rs` | Le compresseur : courbe et coude, détection (niveau, attaque, maintien, relâchement, les trois styles, la remontée des creux), anticipation, gain de sortie, mélange, bypass. |
 | `src/scope.rs` | La trace de l'entrée tenue par le fil audio, l'image qui en est recalculée pour l'affichage, et les chiffres (pics, creux, réduction, l'avertissement). |
-| `src/goals.rs` | Les six buts et l'endroit où chacun pose le seuil. |
+| `src/goals.rs` | Les dix buts, ce que chacun vise et l'endroit où il pose le seuil. |
 | `src/lib.rs` | Le plugin : paramètres, traitement, vumètres, export CLAP et VST3. |
 | `src/editor.rs` | L'interface. |
 | `src/i18n.rs` | Les textes, en français et en anglais. |
@@ -343,8 +348,9 @@ La documentation tient dans des fichiers à garder synchronisés : `README.md` e
 
 ### À faire
 
-- Affiner les réglages que choisissent les buts, maintenant que le plugin a été écouté sur de la
-  voix, du piano et de la guitare.
+- Écouter les dix buts sur de vraies pistes et affiner leurs réglages : ils suivent la grille des
+  pics et des creux et passent leurs tests sur des sons de synthèse, mais n'ont pas été jugés à
+  l'oreille.
 - Essayer le plugin VST3, et le plugin dans d'autres hôtes que Bitwig Studio.
 - Une comparaison à volume égal, une anticipation exacte, du suréchantillonnage, des traits de
   mesure sur l'onde au tempo de l'hôte, une entrée de détection externe.
@@ -363,5 +369,8 @@ choix découle de l'export VST3 : les liaisons VST3 qu'utilise nih-plug sont sou
   de plugin et l'export CLAP et VST3.
 - [egui](https://github.com/emilk/egui) et
   [egui-baseview](https://github.com/BillyDM/egui-baseview) pour l'interface.
+- Les fiches de compression de Musician on a Mission, pour
+  la grille des pics et des creux que suivent les buts. Les réglages de chaque but sont ceux de
+  Relief.
 - D. Giannoulis, M. Massberg et J. D. Reiss, « Digital Dynamic Range Compressor Design — A Tutorial
   and Analysis », *Journal of the Audio Engineering Society*, 2012.

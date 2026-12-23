@@ -29,9 +29,10 @@ What has been verified so far:
 - The interface, on screenshots of the standalone binary, in English and in French.
 
 **Tried by ear in one host only:** the CLAP build in Bitwig Studio on Linux, on voice, piano and
-guitar tracks, where it gave the result that was wanted. The settings the goals choose still need
-refining. The VST3 build and the other hosts have not been tried. The CLAP build passes
-clap-validator, apart from the tests left out under [Validation](#validation).
+guitar tracks, where it gave the result that was wanted. The goals have been redone since, on the
+grid of peaks and valleys, and have only been checked by measurement. The VST3 build and the other
+hosts have not been tried. The CLAP build passes clap-validator, apart from the tests left out
+under [Validation](#validation).
 
 ### What Relief will not do
 
@@ -62,7 +63,8 @@ wave stays in place and you set the controls on a fixed passage.
 - **A warning in the wave** when the valleys go down with the peaks: if the threshold is under the
   valleys, so that everything is turned down, it says by how much and what threshold would leave
   them alone; if the threshold is right but the gain has no time to come back, it says to shorten
-  the release.
+  the release. With a slow attack, which is aimed at the body of the notes, it only speaks once
+  the sound is nearly always above the threshold.
 - **Threshold, Ratio, Knee, Attack, Release, Gain.** The ratio goes from 1:1 to 20:1 with most of
   the travel at the bottom of the scale (1.05:1, 1.2:1…) and Shift for fine setting.
 - **Valleys**: raises what is under the threshold, by up to 12 dB, without touching the peaks
@@ -72,8 +74,11 @@ wave stays in place and you set the controls on a fixed passage.
 - **Three styles**: **Clean** reads the peaks and does exactly what the controls say; **Velvet**
   reads the average level and gives part of a long reduction back slowly; **Vintage** listens to its
   own output, as old compressors did.
-- **Six goals** (Tame peaks, Even out a voice, Punch, Glue a bus, Thicken, Limit): a goal chooses
-  the style and the controls, and puts the threshold from the sound measured.
+- **Ten goals in two rows**, by what they aim at. Peaks, with a high threshold and a fast attack:
+  Tame the peaks, Even out, Thicken, Farther, Limit. Valleys, with a low threshold and a slow
+  attack: Punch, Less room, Closer, Groove, Glue a bus. A goal chooses the style and the controls,
+  and puts the threshold from the sound measured, by the share of the time the sound spends above
+  it.
 - **Release at tempo**: the release lasts a note (1/32 to 1/2) at the tempo of the project.
 - **Bypass**, with a 20 ms fade, and **Listen to what is taken off**.
 - **Meters** in and out, peak (held 1.5 s) and average over 300 ms as a VU meter reads, and the
@@ -228,7 +233,7 @@ saved with the project.
 |---|---|
 | `src/compress.rs` | The compressor: curve and knee, detector (level, attack, hold, release, the three styles, the lift of the valleys), look-ahead, make-up gain, blend, bypass. |
 | `src/scope.rs` | The trace of the input kept by the audio thread, the picture worked out from it for the display, and the figures (peaks, valleys, reduction, the warning). |
-| `src/goals.rs` | The six goals and where each puts the threshold. |
+| `src/goals.rs` | The ten goals, what each aims at and where it puts the threshold. |
 | `src/lib.rs` | The plugin: parameters, processing, meters, CLAP and VST3 export. |
 | `src/editor.rs` | The interface. |
 | `src/i18n.rs` | The texts, in English and in French. |
@@ -328,8 +333,8 @@ The documentation lives in files that must be kept in sync: `README.md` and `doc
 
 ### To do
 
-- Refine the settings the goals choose, now that the plugin has been listened to on voice, piano
-  and guitar.
+- Listen to the ten goals on real tracks and refine their settings: they follow the grid of peaks
+  and valleys and pass their tests on synthetic sounds, but have not been judged by ear.
 - Try the VST3 build, and the plugin in hosts other than Bitwig Studio.
 - A comparison at matched loudness, an exact look-ahead, oversampling, bar lines on the wave at the
   tempo of the host, an external detector input.
@@ -349,5 +354,7 @@ GPLv3.
   framework and the CLAP and VST3 export.
 - [egui](https://github.com/emilk/egui) and
   [egui-baseview](https://github.com/BillyDM/egui-baseview) for the interface.
+- The compression charts of Musician on a Mission, for the
+  grid of peaks and valleys the goals follow. The settings of each goal are Relief's own.
 - D. Giannoulis, M. Massberg and J. D. Reiss, "Digital Dynamic Range Compressor Design — A Tutorial
   and Analysis", *Journal of the Audio Engineering Society*, 2012.

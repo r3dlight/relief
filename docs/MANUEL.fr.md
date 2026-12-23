@@ -20,7 +20,7 @@ Ce manuel explique comment se servir du plugin. Pour l'installer ou le compiler,
 3. [Lire l'onde](#lire-londe)
 4. [Les réglages](#les-réglages)
 5. [Les trois styles](#les-trois-styles)
-6. [Les six buts](#les-six-buts)
+6. [Les buts](#les-buts)
 7. [Pics, creux et réduction](#pics-creux-et-réduction)
 8. [Quand le seuil est trop bas](#quand-le-seuil-est-trop-bas)
 9. [Remonter les creux](#remonter-les-creux)
@@ -36,7 +36,7 @@ Ce manuel explique comment se servir du plugin. Pour l'installer ou le compiler,
 ## En cinq minutes
 
 1. Poser Relief sur une piste et ouvrir sa fenêtre. Lancer la lecture : l'onde défile.
-2. Cliquer un **but** (Dompter les pics, Égaliser une voix, Punch…). Il choisit un style et les
+2. Cliquer un **but** (Dompter les pics, Régulariser, Punch…). Il choisit un style et les
    réglages, et pose le seuil là où il faut dans le son qui joue.
 3. Glisser de haut en bas **dans l'onde** pour déplacer le seuil. Le gris qui dépasse du bleu est
    ce que le compresseur retire.
@@ -58,7 +58,7 @@ De haut en bas :
 - **La courbe**, à droite : niveau de sortie en fonction du niveau d'entrée, avec un point qui suit
   le son.
 - **Les chiffres**, sous la courbe : pics, creux et réduction sur la durée affichée.
-- **Les buts**, et **Bypass** au bout de la rangée.
+- **Les buts**, sur deux rangées (pics, creux), et **Bypass** au bout.
 - **Les réglages** : huit grands boutons, quatre petits.
 - **Relâchement au tempo**, **Écouter le retiré**, et les **vumètres**.
 - **Barre d'aide** : le rappel des gestes.
@@ -121,22 +121,43 @@ L'attaque et le relâchement sont le temps que met le gain à faire 90 % du chem
 Dans tous les styles, le seuil veut dire la même chose, et le son se pose sur la courbe dessinée à
 droite.
 
-## Les six buts
+## Les buts
 
 Un but est un point de départ. Il choisit le style et les réglages, et **pose le seuil d'après le
-son mesuré** sur la durée affichée, quelque part entre son niveau moyen et ses pics. Faire jouer la
-piste quelques secondes d'abord. Le gain de sortie n'est jamais touché.
+son mesuré** sur la durée affichée. Laisser jouer la piste quelques secondes d'abord. Le gain de
+sortie n'est jamais touché, et le mix revient à 100 %.
 
-| But | Style | Taux | Attaque / relâchement | Seuil | Pour |
+Les buts sont sur deux rangées, selon ce qu'ils visent. C'est la grille habituelle de la
+compression : la vitesse de l'attaque et la hauteur du seuil décident de ce que le compresseur
+travaille.
+
+- **Pics** : seuil haut et attaque rapide. Le gain descend en courtes pointes au début des notes et
+  revient ; la suite n'est pas touchée.
+- **Creux** : seuil bas et attaque lente. Le début de chaque note passe, puis le gain reste baissé
+  plus de la moitié de la note, et revient avant la suivante.
+
+Les deux autres coins de la grille sont laissés de côté exprès : une attaque rapide avec un seuil
+bas aplatit tout, et une attaque lente avec un seuil haut ne fait rien.
+
+Le seuil est posé d'après la part du temps que le son passe au-dessus, ce qu'on cherche quand on
+règle un seuil à la main : 5 à 35 % pour les pics, 55 à 70 % pour les creux.
+
+| But | Style | Taux | Attaque / relâchement | Temps au-dessus du seuil | Pour |
 |---|---|---|---|---|---|
-| **Dompter les pics** | Net | 4:1 | 3 / 120 ms | un peu au-dessus du milieu | Rattraper ce qui dépasse, vite, et relâcher aussitôt. |
-| **Égaliser une voix** | Velours | 3:1, coude large | 10 / 180 ms | près du niveau moyen | Travailler la plupart du temps, en douceur. Les graves sous 90 Hz sont tenus hors de la détection. |
-| **Punch** | Net | 4:1 | 30 / 90 ms | tiers inférieur | L'attaque lente laisse passer la frappe, puis le corps est tiré vers le bas. |
-| **Coller un bus** | Vintage | 2:1, coude large | 30 / 300 ms | à mi-chemin | Quelques décibels, lentement : les pistes du groupe bougent ensemble. Graves sous 100 Hz tenus à l'écart. |
-| **Épaissir** | Net | 10:1 | 2 / 80 ms, mix 40 % | sous le niveau moyen | Écrasé fort et mélangé sous le son intact, qui garde ses pics. |
-| **Limiter** | Net | 20:1 | 0,3 / 80 ms, anticipation 3 ms | près des pics | Rien ne dépasse. |
+| **Dompter les pics** | Net | 4:1 | 1 / 60 ms | 15 % | De la marge : rattraper ce qui dépasse et relâcher aussitôt. |
+| **Régulariser** | Velours | 3:1 | 3 / 300 ms | 20 % | Les moments forts sont rattrapés tout de suite et rendus lentement : une voix, une basse. Graves sous 90 Hz tenus hors de la détection. |
+| **Épaissir** | Net | 8:1 | 0,5 / 40 ms | 35 % | Le début des notes est aplati fort, le corps n'est pas touché. Remonter le gain jusqu'à ce que **Pics** revienne où il était : le corps a grossi. |
+| **Éloigner** | Net | 6:1, coude large | 0,2 / 100 ms | 25 % | Le début des notes est arrondi, comme par la distance : le son recule. |
+| **Limiter** | Net | 20:1 | 0,3 / 80 ms, anticipation 3 ms | 5 % | Rien ne dépasse. |
+| **Punch** | Net | 4:1 | 30 / 250 ms | 60 % | Le coup passe, puis le corps est tenu en bas longtemps. |
+| **Moins de pièce** | Net | 6:1 | 15 / 400 ms | 70 % | Comme Punch, plus fort et plus longtemps : ce qui résonne après le coup est baissé. Remonter le gain jusqu'à ce que **Pics** revienne où il était. |
+| **Rapprocher** | Net | 2,5:1, coude large | 40 / 200 ms | 55 % | Comme Punch, en douceur : le début des notes ressort un peu, le son avance. |
+| **Groove** | Net | 4:1 | 30 / 60 ms | 60 % | Le corps est baissé et revient aussitôt : le niveau bouge avec le rythme. Essayer le relâchement au tempo. |
+| **Coller un bus** | Vintage | 2:1, coude large | 30 / 100 ms | 55 % | Quelques décibels : les pistes du groupe bougent ensemble. Graves sous 100 Hz tenus hors de la détection. |
 
-Un but reste allumé tant qu'on ne touche pas à ses réglages ; le seuil peut être déplacé librement.
+Les chiffres du tableau sont des points de départ choisis pour Relief ; seule la grille est d'usage
+courant. Un but reste allumé tant que ses réglages ne sont pas touchés ; le seuil peut être déplacé
+librement.
 
 ## Pics, creux et réduction
 
@@ -164,7 +185,8 @@ comparable au seuil. Comparer les écarts, pas les deux niveaux entre eux.
 
 ![L'avertissement dans l'onde quand le seuil est sous les creux](relief-low.fr.png)
 
-Quand les creux descendent avec les pics, une ligne orange le dit en bas de l'onde :
+Avec une attaque rapide, le compresseur vise les pics. Quand les creux descendent avec eux, une
+ligne orange le dit en bas de l'onde :
 
 - **« Seuil trop bas : les creux aussi sont baissés (-16,5 dB). Essayer vers -21,0 dB. »** Le seuil
   est sous les creux, donc tout est compressé et rien n'est égalisé. Le chiffre est ce que les
@@ -172,6 +194,13 @@ Quand les creux descendent avec les pics, une ligne orange le dit en bas de l'on
 - **« Le gain ne remonte pas dans les creux : raccourcir le relâchement ou le maintien. »** Le seuil
   est bon, mais il reste 3 dB ou plus de réduction dans les creux parce que le gain n'a pas le
   temps de remonter entre deux pics.
+
+Avec une attaque lente, 15 ms ou plus, le compresseur vise le corps des notes : baisser les creux
+est alors son rôle, et aucune des deux lignes ne s'affiche. Une chose reste aller trop loin :
+
+- **« Seuil trop bas : le son est presque toujours au-dessus, la réduction ne revient jamais à
+  zéro. Essayer vers -24,0 dB. »** Le son est au-dessus du seuil 90 % du temps ou plus. Le seuil
+  proposé le laisse passer dessous un bon quart du temps.
 
 Relief ne fait que le dire ; il ne touche jamais à un réglage de lui-même.
 
@@ -232,16 +261,21 @@ morceau. **Libre** rend la main au bouton. Sans tempo donné par l'hôte, c'est 
 
 ## Recettes
 
-- **Une voix qui saute sur certains mots.** But **Égaliser une voix**. Baisser le seuil jusqu'à ce
-  que la réduction ne travaille que sur les mots forts, 3 à 6 dB. Vérifier que **Creux** reste gris.
+- **Une voix qui saute sur certains mots.** But **Régulariser**. Déplacer le seuil jusqu'à ce que
+  la réduction ne travaille que sur les mots forts, 3 à 6 dB. Vérifier que **Creux** reste gris.
 - **Une caisse claire sans claquant.** But **Punch**. Allonger l'attaque jusqu'à ce que la première
   pointe de chaque frappe traverse le bleu intacte, puis raccourcir le relâchement jusqu'à ce que le
   gain soit revenu avant la frappe suivante.
+- **Trop de pièce sur la batterie.** But **Moins de pièce**, puis remonter le gain jusqu'à ce que
+  **Pics** affiche ce qu'il affichait avant : les frappes sont où elles étaient, ce qui résonne
+  après est plus bas.
 - **Une basse aux notes inégales.** Style **Velours**, taux 3:1 à 4:1, attaque 20 ms, relâchement
   150 à 250 ms.
 - **Un bus de mix à tenir ensemble.** But **Coller un bus**. Viser 1 à 3 dB de réduction ; essayer
   **Relâchement au tempo** à 1/4 ou 1/2.
-- **Plus gros sans perdre les frappes.** But **Épaissir**, puis jouer sur **Mix**.
+- **Un son plus épais.** But **Épaissir**, puis remonter le gain jusqu'à ce que **Pics** affiche ce
+  qu'il affichait avant.
+- **Un instrument à reculer ou à avancer.** Buts **Éloigner** et **Rapprocher**.
 - **Passages faibles plus forts, pics plus bas.** Voir [Remonter les creux](#remonter-les-creux).
 
 ## Questions fréquentes
@@ -281,8 +315,10 @@ le relâchement au tempo, et il annonce son retard, toujours de 20 ms.
 
 ## Limites connues
 
-- Il n'a été écouté que dans Bitwig Studio, sur de la voix, du piano et de la guitare. Les réglages
-  que choisissent les buts restent à affiner : prenez-les comme point de départ.
+- Il n'a été écouté que dans Bitwig Studio, sur de la voix, du piano et de la guitare, et c'était
+  avant que les buts soient refaits sur la grille des pics et des creux : tels qu'ils sont, les
+  buts n'ont été vérifiés que par la mesure, sur des notes, une batterie et une voix de synthèse.
+  Prenez-les comme point de départ.
 - L'anticipation est un simple retard du son : le gain commence à descendre avant le pic, mais rien
   ne garantit qu'il soit arrivé à temps. Ce n'est pas un limiteur de crête exact.
 - Pas de suréchantillonnage : une attaque très courte avec beaucoup de réduction peut créer du

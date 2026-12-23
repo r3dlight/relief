@@ -2,7 +2,7 @@
 //! the figures beside it, then the goals and the controls.
 
 use crate::compress::{self, Settings};
-use crate::goals::{Goal, GOALS};
+use crate::goals::{self, Goal, GOALS};
 use crate::i18n::{Lang, Strings};
 use crate::scope::{Advice, Picture, Scope, Slice, Stats, Step, PER_SECOND, WHOLE};
 use crate::{Meters, ReliefParams, StyleParam, SyncParam};
@@ -22,9 +22,10 @@ const HEADER: f32 = 46.0;
 const MARGIN: f32 = 16.0;
 const SCOPE_BOTTOM: f32 = 346.0;
 const SIDE: f32 = 198.0;
-const GOALS_TOP: f32 = 358.0;
-const KNOBS: f32 = 462.0;
-const ROW: f32 = 552.0;
+const GOALS_TOP: f32 = 351.0;
+const GOAL_HEIGHT: f32 = 24.0;
+const KNOBS: f32 = 470.0;
+const ROW: f32 = 558.0;
 const HINTS: f32 = 26.0;
 
 const FACE: Color32 = Color32::from_rgb(23, 25, 31);
@@ -122,6 +123,7 @@ fn advice_text(text: &Strings, advice: Advice) -> String {
             .replace("{reduction}", &signed(reduction))
             .replace("{suggested}", &signed(suggested)),
         Advice::GainStaysDown { reduction } => text.gain_stays_down.replace("{reduction}", &signed(reduction)),
+        Advice::NeverUnder { suggested } => text.never_under.replace("{suggested}", &signed(suggested)),
     }
 }
 
@@ -786,7 +788,7 @@ fn on_goal(params: &ReliefParams, goal: &Goal) -> bool {
         && near(params.release.value(), goal.release_ms)
         && near(params.lookahead.value(), goal.lookahead_ms)
         && near(params.sidechain.value(), goal.sidechain_hz)
-        && near(params.mix.value(), goal.mix)
+        && near(params.mix.value(), 1.0)
 }
 
 fn apply_goal(setter: &ParamSetter, params: &ReliefParams, goal: &Goal, stats: Option<&Stats>) {
@@ -801,7 +803,7 @@ fn apply_goal(setter: &ParamSetter, params: &ReliefParams, goal: &Goal, stats: O
     set(setter, &params.lookahead, goal.lookahead_ms);
     set(setter, &params.sidechain, goal.sidechain_hz);
     set(setter, &params.lift, 0.0);
-    set(setter, &params.mix, goal.mix);
+    set(setter, &params.mix, 1.0);
     set(setter, &params.delta, false);
     // The threshold goes where this goal wants it in the sound that was measured.
     if let Some(stats) = stats {
@@ -812,38 +814,43 @@ fn apply_goal(setter: &ParamSetter, params: &ReliefParams, goal: &Goal, stats: O
 fn goals(ui: &mut egui::Ui, setter: &ParamSetter, state: &mut State, origin: Pos2) {
     let text = state.text;
     let painter = ui.painter().clone();
-    painter.text(
-        origin + vec2(8.0, 14.0),
-        Align2::LEFT_CENTER,
-        text.goal,
-        FontId::proportional(11.0),
-        TEXT_DIM,
-    );
-    let mut x = origin.x + 52.0;
-    for (index, goal) in GOALS.iter().enumerate() {
-        let width = painter
-            .layout_no_wrap(text.goals[index].to_owned(), FontId::proportional(12.5), TEXT)
-            .size()
-            .x
-            + 26.0;
-        let rect = Rect::from_min_size(pos2(x, origin.y), vec2(width, 28.0));
-        let tip = if state.stats.is_some() {
-            text.goal_tips[index].to_owned()
-        } else {
-            format!("{}\n\n{}", text.goal_tips[index], text.goal_no_sound)
-        };
-        let on = on_goal(&state.params, goal);
-        if button(ui, rect, text.goals[index], text.goals[index], on)
-            .on_hover_text(tip)
-            .clicked()
-        {
-            apply_goal(setter, &state.params, goal, state.stats.as_ref());
+    // Two rows: the goals aimed at the peaks, then those aimed at the valleys.
+    for (row, group) in GOALS.chunks(goals::ROW).enumerate() {
+        let top = origin.y + row as f32 * (GOAL_HEIGHT + 5.0);
+        painter.text(
+            pos2(origin.x + 8.0, top + GOAL_HEIGHT / 2.0),
+            Align2::LEFT_CENTER,
+            text.goal_rows[row],
+            FontId::proportional(11.0),
+            TEXT_DIM,
+        );
+        let mut x = origin.x + 62.0;
+        for (place, goal) in group.iter().enumerate() {
+            let index = row * goals::ROW + place;
+            let width = painter
+                .layout_no_wrap(text.goals[index].to_owned(), FontId::proportional(12.5), TEXT)
+                .size()
+                .x
+                + 26.0;
+            let rect = Rect::from_min_size(pos2(x, top), vec2(width, GOAL_HEIGHT));
+            let tip = if state.stats.is_some() {
+                text.goal_tips[index].to_owned()
+            } else {
+                format!("{}\n\n{}", text.goal_tips[index], text.goal_no_sound)
+            };
+            let on = on_goal(&state.params, goal);
+            if button(ui, rect, text.goals[index], text.goals[index], on)
+                .on_hover_text(tip)
+                .clicked()
+            {
+                apply_goal(setter, &state.params, goal, state.stats.as_ref());
+            }
+            x += width + 8.0;
         }
-        x += width + 8.0;
     }
     // Everything off, to judge by ear.
     let bypass = &state.params.bypass;
-    let rect = Rect::from_min_size(pos2(origin.x + 656.0, origin.y), vec2(98.0, 28.0));
+    let rect = Rect::from_min_size(pos2(origin.x + 656.0, origin.y + 12.5), vec2(98.0, 28.0));
     if bypass_button(ui, rect, text.bypass, bypass.value())
         .on_hover_text(text.bypass_tip)
         .clicked()

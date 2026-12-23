@@ -20,7 +20,7 @@ This manual covers how to use the plugin. To install it, or to build it, see the
 3. [Reading the wave](#reading-the-wave)
 4. [The controls](#the-controls)
 5. [The three styles](#the-three-styles)
-6. [The six goals](#the-six-goals)
+6. [The goals](#the-goals)
 7. [Peaks, valleys and reduction](#peaks-valleys-and-reduction)
 8. [When the threshold is too low](#when-the-threshold-is-too-low)
 9. [Raising the valleys](#raising-the-valleys)
@@ -36,7 +36,7 @@ This manual covers how to use the plugin. To install it, or to build it, see the
 ## In five minutes
 
 1. Put Relief on a track and open its window. Start playback: the wave scrolls.
-2. Click a **goal** (Tame peaks, Even out a voice, Punch…). It chooses a style and the controls,
+2. Click a **goal** (Tame the peaks, Even out, Punch…). It chooses a style and the controls,
    and puts the threshold where it belongs in the sound that is playing.
 3. Drag up and down **in the wave** to move the threshold. Grey that sticks out of the blue is what
    the compressor takes off.
@@ -56,7 +56,7 @@ From top to bottom:
 - **The wave**, on the left: input, output, gain reduction, threshold and knee.
 - **The curve**, on the right: output level against input level, with a dot that follows the sound.
 - **The figures**, under the curve: peaks, valleys and reduction over the length shown.
-- **The goals**, and **Bypass** at the end of the row.
+- **The goals**, in two rows (peaks, valleys), and **Bypass** at their end.
 - **The controls**: eight large knobs, four small ones.
 - **Release at tempo**, **Listen to what is taken off**, and the **meters**.
 - **Help bar**: a reminder of the gestures.
@@ -117,22 +117,41 @@ Attack and release are the time the gain takes to cover 90 % of the way.
 In every style the threshold means the same thing, and the sound settles on the curve drawn on the
 right.
 
-## The six goals
+## The goals
 
 A goal is a starting point. It chooses the style and the controls, and **puts the threshold from
-the sound measured** over the length shown, somewhere between its average level and its peaks. Let
-the track play a few seconds first. The output gain is never touched.
+the sound measured** over the length shown. Let the track play a few seconds first. The output gain
+is never touched, and the mix goes back to 100 %.
 
-| Goal | Style | Ratio | Attack / release | Threshold | For |
+The goals come in two rows, by what they aim at. This is the usual grid of compression: the speed
+of the attack and where the threshold sits decide what the compressor works on.
+
+- **Peaks**: a high threshold and a fast attack. The gain goes down in short spikes at the start of
+  the notes and comes back; what follows is left alone.
+- **Valleys**: a low threshold and a slow attack. The start of each note goes through, then the
+  gain is down for more than half the note, and comes back before the next.
+
+The two other corners of the grid are left out on purpose: a fast attack with a low threshold
+flattens everything, and a slow attack with a high threshold does nothing.
+
+The threshold is put by the share of the time the sound spends above it, which is what one looks
+for when setting a threshold by hand: 5 to 35 % for the peaks, 55 to 70 % for the valleys.
+
+| Goal | Style | Ratio | Attack / release | Time above the threshold | For |
 |---|---|---|---|---|---|
-| **Tame peaks** | Clean | 4:1 | 3 / 120 ms | just over the middle | Catching what sticks out, quickly, and letting go at once. |
-| **Even out a voice** | Velvet | 3:1, wide knee | 10 / 180 ms | near the average level | Working most of the time, gently. Lows under 90 Hz kept out of the detector. |
-| **Punch** | Clean | 4:1 | 30 / 90 ms | lower third | The slow attack lets the hit through, then the body is pulled down. |
-| **Glue a bus** | Vintage | 2:1, wide knee | 30 / 300 ms | halfway | A few decibels, slowly: the tracks of the group move together. Lows under 100 Hz kept out. |
-| **Thicken** | Clean | 10:1 | 2 / 80 ms, mix 40 % | under the average | Crushed hard and blended under the untouched sound, which keeps its peaks. |
-| **Limit** | Clean | 20:1 | 0.3 / 80 ms, look-ahead 3 ms | near the peaks | Nothing gets past. |
+| **Tame the peaks** | Clean | 4:1 | 1 / 60 ms | 15 % | Headroom: catching what sticks out and letting go at once. |
+| **Even out** | Velvet | 3:1 | 3 / 300 ms | 20 % | The loud moments are caught at once and given back slowly: a voice, a bass. Lows under 90 Hz kept out of the detector. |
+| **Thicken** | Clean | 8:1 | 0.5 / 40 ms | 35 % | The starts are flattened hard, the body is untouched. Bring the gain up until **Peaks** is back where it was: the body has grown. |
+| **Farther** | Clean | 6:1, wide knee | 0.2 / 100 ms | 25 % | The starts are rounded off, as distance does: the sound moves back. |
+| **Limit** | Clean | 20:1 | 0.3 / 80 ms, look-ahead 3 ms | 5 % | Nothing gets past. |
+| **Punch** | Clean | 4:1 | 30 / 250 ms | 60 % | The hit goes through, then the body is held down for long. |
+| **Less room** | Clean | 6:1 | 15 / 400 ms | 70 % | As Punch, harder and longer: what rings after the hit is turned down. Bring the gain up until **Peaks** is back where it was. |
+| **Closer** | Clean | 2.5:1, wide knee | 40 / 200 ms | 55 % | As Punch, gently: the starts stand out a little, the sound moves forward. |
+| **Groove** | Clean | 4:1 | 30 / 60 ms | 60 % | The body is pulled down and comes back at once: the level moves with the rhythm. Try the release at tempo. |
+| **Glue a bus** | Vintage | 2:1, wide knee | 30 / 100 ms | 55 % | A few decibels: the tracks of the group move together. Lows under 100 Hz kept out. |
 
-A goal stays lit as long as its controls are untouched; the threshold may be moved freely.
+The figures in the table are starting points chosen for Relief; only the grid itself is common
+practice. A goal stays lit as long as its controls are untouched; the threshold may be moved freely.
 
 ## Peaks, valleys and reduction
 
@@ -160,7 +179,8 @@ compared with the threshold. Compare the changes, not the two levels with each o
 
 ![The warning in the scope when the threshold sits under the valleys](relief-low.png)
 
-When the valleys go down with the peaks, a line in orange says so at the bottom of the wave:
+With a fast attack, the compressor is aimed at the peaks. When the valleys go down with them, a
+line in orange says so at the bottom of the wave:
 
 - **"Threshold too low: the valleys are turned down too (-16.5 dB). Try around -21.0 dB."** The
   threshold sits under the valleys, so everything is compressed and nothing is evened out. The
@@ -168,6 +188,13 @@ When the valleys go down with the peaks, a line in orange says so at the bottom 
 - **"The gain does not come back in the valleys: shorten the release or the hold."** The threshold
   is right, but the gain is still 3 dB or more down in the valleys because it has no time to come
   back between two peaks.
+
+With a slow attack, 15 ms or more, the compressor is aimed at the body of the notes: turning the
+valleys down is then what it is for, and neither line is shown. One thing is still going too far:
+
+- **"Threshold too low: the sound is nearly always above it, the reduction never comes back to
+  zero. Try around -24.0 dB."** The sound is above the threshold 90 % of the time or more. The
+  threshold suggested lets it go under for a good quarter of the time.
 
 Relief only says so; it never moves a control by itself.
 
@@ -229,16 +256,20 @@ The meters measure the sound as really processed, not the picture.
 
 ## Recipes
 
-- **A voice that jumps out on some words.** Goal **Even out a voice**. Lower the threshold until the
+- **A voice that jumps out on some words.** Goal **Even out**. Move the threshold until the
   reduction works on the loud words only, 3 to 6 dB. Check that **Valleys** stays grey.
 - **A snare with no snap.** Goal **Punch**. Lengthen the attack until the first spike of each hit
   comes through the blue untouched, then shorten the release until the gain is back before the next
   hit.
+- **Too much room on the drums.** Goal **Less room**, then bring the gain up until **Peaks** reads
+  what it read before: the hits are where they were, what rings after them is lower.
 - **A bass with notes of uneven level.** Style **Velvet**, ratio 3:1 to 4:1, attack 20 ms, release
   150 to 250 ms.
 - **A mix bus to hold together.** Goal **Glue a bus**. Aim for 1 to 3 dB of reduction; use
   **Release at tempo** at 1/4 or 1/2.
-- **Bigger without losing the hits.** Goal **Thicken**, then move **Mix**.
+- **A thicker sound.** Goal **Thicken**, then bring the gain up until **Peaks** reads what it read
+  before.
+- **An instrument to push back or bring forward.** Goals **Farther** and **Closer**.
 - **Quiet parts up, peaks down.** See [Raising the valleys](#raising-the-valleys).
 
 ## Frequently asked questions
@@ -276,8 +307,9 @@ release at tempo, and it reports its delay, always 20 ms.
 
 ## Known limitations
 
-- It has only been listened to in Bitwig Studio, on voice, piano and guitar. The settings the goals
-  choose still need refining: take them as a starting point.
+- It has only been listened to in Bitwig Studio, on voice, piano and guitar, and that was before
+  the goals were redone on the grid of peaks and valleys: as they are now, the goals have only
+  been checked by measurement on synthetic notes, drums and voice. Take them as a starting point.
 - The look-ahead is a plain delay of the sound: the gain starts going down before the peak, but
   nothing guarantees it has arrived in time. This is not an exact peak limiter.
 - No oversampling: a very short attack with a lot of reduction can alias.

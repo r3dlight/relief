@@ -300,7 +300,19 @@ pub struct Stats {
     /// reads it and the gain reduction they get on average (zero or less); `None` when the sound
     /// has none to speak of.
     pub valleys: Option<Valleys>,
+    /// How the level is spread over the time the sound plays: the level, in decibels, that the
+    /// sound is above for 5 % of that time, then 10 %, and so on up to 95 %.
+    pub above: [f32; SHARES],
 }
+
+/// Number of levels kept in [`Stats::above`], one every 5 % of the time.
+pub const SHARES: usize = 19;
+/// The level is read over stretches of this many slices, 3 ms: the time the detector holds a crest
+/// for. Read slice by slice, a wave would count as quiet each time it goes through zero.
+const CREST_SLICES: usize = 12;
+/// Steps of the scale the levels are counted on, half a decibel each, from -96 dB up.
+const LEVEL_STEPS: usize = 216;
+const LEVEL_FLOOR_DB: f32 = -96.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Valleys {
@@ -318,17 +330,47 @@ pub enum Advice {
     ThresholdTooLow { reduction: f32, suggested: f32 },
     /// The valleys are under the threshold, but the gain has no time to come back in them.
     GainStaysDown { reduction: f32 },
+    /// With a slow attack, which is aimed at the body of the notes: the sound is above the
+    /// threshold nearly all the time, so the gain never comes back. A threshold around
+    /// `suggested` would let it.
+    NeverUnder { suggested: f32 },
 }
 
 /// Valleys pulled down by less than this are left without a word, in decibels; and by less than
 /// that when it is only the release that lingers in them, as any release does a little.
 const VALLEYS_SPARED_DB: f32 = -1.0;
 const RELEASE_SPARED_DB: f32 = -3.0;
+/// From this attack on, the compressor lets the start of the notes through and works on what
+/// follows: turning the valleys down is then what it is for.
+pub const SLOW_ATTACK_MS: f64 = 15.0;
+/// Place in [`Stats::above`] of the level the sound is above for 90 % of the time, and for 70 %.
+const NEARLY_ALWAYS: usize = 17;
+const MOST_OF_THE_TIME: usize = 13;
 
 impl Stats {
+    /// The level the sound is above for this share of the time it plays (0 to 1), in decibels: a
+    /// threshold put there makes the compressor work for that share of the time.
+    pub fn level_above(&self, share: f32) -> f32 {
+        let place = (share * 20.0 - 1.0).clamp(0.0, (SHARES - 1) as f32);
+        let under = place.floor() as usize;
+        let over = (under + 1).min(SHARES - 1);
+        self.above[under] + (self.above[over] - self.above[under]) * (place - under as f32)
+    }
+
     /// Says so when the compressor turns everything down, the valleys with the peaks, instead of
     /// bringing the peaks towards the valleys.
     pub fn advice(&self, settings: &Settings) -> Option<Advice> {
+        if settings.attack_ms >= SLOW_ATTACK_MS {
+            // Aimed at the body of the notes: it has gone too far only once the sound is hardly
+            // ever under the threshold.
+            let too_low =
+                !settings.bypass && settings.ratio > 1.0 && settings.threshold_db as f32 <= self.above[NEARLY_ALWAYS];
+            // A little above the level it is over most of the time, to the half decibel.
+            let suggested = ((self.above[MOST_OF_THE_TIME] + 1.0) * 2.0).ceil() / 2.0;
+            return too_low.then_some(Advice::NeverUnder {
+                suggested: suggested.min(0.0),
+            });
+        }
         let valleys = self.valleys?;
         if valleys.reduction > VALLEYS_SPARED_DB || settings.ratio <= 1.0 {
             return None;
@@ -402,6 +444,32 @@ impl Stats {
             change: (10.0 * (power_out / power).max(1e-12).log10()) as f32,
         });
         let average = |power: f64| decibels((power / sounding.max(1) as f64).sqrt() as f32);
+        // The spread of the level: how many stretches of sound reach each step of the scale.
+        let mut counts = [0u32; LEVEL_STEPS];
+        let mut stretches = 0u32;
+        for stretch in slices.chunks(CREST_SLICES) {
+            let power = stretch.iter().map(|slice| slice.input_power).sum::<f32>() / stretch.len() as f32;
+            if power <= QUIET_POWER {
+                continue;
+            }
+            let crest = stretch
+                .iter()
+                .fold(0f32, |crest, slice| crest.max(slice.input[1]).max(-slice.input[0]));
+            let step = ((decibels(crest) - LEVEL_FLOOR_DB) * 2.0).round();
+            counts[(step.max(0.0) as usize).min(LEVEL_STEPS - 1)] += 1;
+            stretches += 1;
+        }
+        let mut above = [decibels(peaks[0]); SHARES];
+        let (mut step, mut louder) = (LEVEL_STEPS, 0u32);
+        for (index, level) in above.iter_mut().enumerate() {
+            // Down the scale until this share of the stretches is at or above the step.
+            let wanted = (stretches as f32 * (index + 1) as f32 * 0.05).ceil() as u32;
+            while louder < wanted && step > 0 {
+                step -= 1;
+                louder += counts[step];
+            }
+            *level = LEVEL_FLOOR_DB + step as f32 * 0.5;
+        }
         Some(Stats {
             input_peak: decibels(peaks[0]),
             input_average: average(powers[0]),
@@ -415,6 +483,7 @@ impl Stats {
             deepest_reduction: deepest,
             working: reduced as f32 / slices.len() as f32,
             valleys,
+            above,
         })
     }
 }
@@ -837,6 +906,47 @@ mod stats_tests {
         };
         assert_eq!(measured(&faster).advice(&faster), None);
     }
+    #[test]
+    fn a_slow_attack_is_only_warned_once_the_sound_is_never_under_the_threshold() {
+        // Peaks at -2 dB for a fifth of the time, valleys at -22 dB.
+        let aimed_at_the_body = Settings {
+            threshold_db: -20.0,
+            attack_ms: 30.0,
+            release_ms: 300.0,
+            ..Settings::default()
+        };
+        // The valleys are held down, which is what a slow attack is for: nothing is said.
+        let stats = measured(&aimed_at_the_body);
+        assert!(stats.valleys.unwrap().reduction < -3.0, "{stats:?}");
+        assert_eq!(stats.advice(&aimed_at_the_body), None);
+        // The same controls with a fast attack flatten everything, and that is said.
+        let fast = Settings {
+            attack_ms: 1.0,
+            ..aimed_at_the_body
+        };
+        assert!(measured(&fast).advice(&fast).is_some());
+        // Under the valleys, the sound is always above the threshold: too far, even so.
+        let too_low = Settings {
+            threshold_db: -30.0,
+            ..aimed_at_the_body
+        };
+        let Some(Advice::NeverUnder { suggested }) = measured(&too_low).advice(&too_low) else {
+            panic!("{:?}", measured(&too_low).advice(&too_low));
+        };
+        assert!((-22.0..=-20.0).contains(&suggested), "{suggested}");
+        // With the threshold where it says, nothing is said any more.
+        let better = Settings {
+            threshold_db: suggested as f64,
+            ..too_low
+        };
+        assert_eq!(measured(&better).advice(&better), None);
+        let bypassed = Settings {
+            bypass: true,
+            ..too_low
+        };
+        assert_eq!(measured(&bypassed).advice(&bypassed), None);
+    }
+
     /// The figures of the card against the same things measured on the sound as really processed,
     /// sample by sample.
     #[test]
