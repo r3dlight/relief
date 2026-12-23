@@ -28,9 +28,10 @@ What has been verified so far:
   right.
 - The interface, on screenshots of the standalone binary, in English and in French.
 
-**Not yet tried in a host, not yet listened to on real music, and no mouse gesture has been tried.**
-The CLAP build has not been run through clap-validator on a development machine; the continuous
-integration does it.
+**Tried by ear in one host only:** the CLAP build in Bitwig Studio on Linux, on voice, piano and
+guitar tracks, where it gave the result that was wanted. The settings the goals choose still need
+refining. The VST3 build and the other hosts have not been tried. The CLAP build has not been run
+through clap-validator on a development machine; the continuous integration does it.
 
 ### What Relief will not do
 
@@ -84,8 +85,8 @@ wave stays in place and you set the controls on a fixed passage.
 ## Compatibility
 
 Relief is a CLAP and VST3 plugin, so in principle it runs in any host that loads one of these
-formats. **It has not been tried in any host yet.** Everything below follows from the formats each
-host accepts and still has to be checked. Reports are welcome.
+formats. **It has only been tried in Bitwig Studio on Linux, as a CLAP plugin.** Everything else
+below follows from the formats each host accepts and still has to be checked. Reports are welcome.
 
 **Operating systems**
 
@@ -320,8 +321,9 @@ The documentation lives in files that must be kept in sync: `README.md` and `doc
 
 ### To do
 
-- Try the plugin in Bitwig Studio and in other hosts, in both formats, and tune the styles and the
-  goals by ear.
+- Refine the settings the goals choose, now that the plugin has been listened to on voice, piano
+  and guitar.
+- Try the VST3 build, and the plugin in hosts other than Bitwig Studio.
 - A comparison at matched loudness, an exact look-ahead, oversampling, bar lines on the wave at the
   tempo of the host, an external detector input.
 - Fill in the contact in `src/lib.rs` (`EMAIL`). The vendor (`r3dlight`) and the CLAP identifier

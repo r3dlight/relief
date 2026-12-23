@@ -627,18 +627,19 @@ start of the hit, which gets through before the gain is down.</p>
 times are exact in the <strong>Clean</strong> style only. See <a href="#the-three-styles">The three styles</a>.</p>
 <h2 id="compatible-hosts-and-systems">Compatible hosts and systems</h2>
 <p>Relief is a CLAP and VST3 plugin for Linux x86-64, with X11 or
-XWayland and OpenGL. <strong>It has not been tried in any host
-yet.</strong> It should load in any host that accepts one of the two
-formats: Bitwig Studio, Reaper, Ardour, Qtractor, Zrythm, Renoise,
-Tracktion Waveform. See the <a href="https://github.com/r3dlight/relief#compatibility">README</a> for
+XWayland and OpenGL. <strong>It has only been tried in Bitwig Studio, as
+a CLAP plugin.</strong> It should load in any host that accepts one of
+the two formats: Reaper, Ardour, Qtractor, Zrythm, Renoise, Tracktion
+Waveform. See the <a href="https://github.com/r3dlight/relief#compatibility">README</a> for
 the details.</p>
 <p>The plugin needs nothing special from the host. It uses the tempo, if
 the host gives one, for the release at tempo, and it reports its delay
 when the look-ahead is used.</p>
 <h2 id="known-limitations">Known limitations</h2>
 <ul>
-<li>Nothing has been tried in a host, nor listened to on real
-music.</li>
+<li>It has only been listened to in Bitwig Studio, on voice, piano and
+guitar. The settings the goals choose still need refining: take them as
+a starting point.</li>
 <li>The look-ahead is a plain delay of the sound: the gain starts going
 down before the peak, but nothing guarantees it has arrived in time.
 This is not an exact peak limiter.</li>

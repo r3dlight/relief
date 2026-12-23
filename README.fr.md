@@ -28,9 +28,11 @@ Ce qui a été vérifié jusqu'ici :
   réduction sont justes.
 - L'interface, sur des captures du binaire autonome, en français et en anglais.
 
-**Pas encore essayé dans un hôte, pas encore écouté sur de la vraie musique, et aucun geste à la
-souris n'a été essayé.** Le plugin CLAP n'est pas passé par clap-validator sur une machine de
-développement ; l'intégration continue s'en charge.
+**Essayé à l'oreille dans un seul hôte :** le plugin CLAP dans Bitwig Studio sous Linux, sur des
+pistes de voix, de piano et de guitare, où il a donné le résultat voulu. Les réglages que
+choisissent les buts restent à affiner. Le plugin VST3 et les autres hôtes n'ont pas été essayés. Le
+plugin CLAP n'est pas passé par clap-validator sur une machine de développement ; l'intégration
+continue s'en charge.
 
 ### Ce que Relief ne fera pas
 
@@ -87,8 +89,8 @@ place et on règle sur un passage fixe.
 ## Compatibilité
 
 Relief est un plugin CLAP et VST3 : en principe, il tourne dans tout hôte qui charge l'un de ces
-formats. **Il n'a encore été essayé dans aucun hôte.** Tout ce qui suit découle des formats que
-chaque hôte accepte et reste à vérifier. Les retours sont bienvenus.
+formats. **Il n'a été essayé que dans Bitwig Studio sous Linux, en CLAP.** Tout le reste découle
+des formats que chaque hôte accepte et reste à vérifier. Les retours sont bienvenus.
 
 **Systèmes**
 
@@ -334,8 +336,9 @@ La documentation tient dans des fichiers à garder synchronisés : `README.md` e
 
 ### À faire
 
-- Essayer le plugin dans Bitwig Studio et dans d'autres hôtes, dans les deux formats, et régler les
-  styles et les buts à l'oreille.
+- Affiner les réglages que choisissent les buts, maintenant que le plugin a été écouté sur de la
+  voix, du piano et de la guitare.
+- Essayer le plugin VST3, et le plugin dans d'autres hôtes que Bitwig Studio.
 - Une comparaison à volume égal, une anticipation exacte, du suréchantillonnage, des traits de
   mesure sur l'onde au tempo de l'hôte, une entrée de détection externe.
 - Renseigner le contact dans `src/lib.rs` (`EMAIL`). L'éditeur (`r3dlight`) et l'identifiant CLAP

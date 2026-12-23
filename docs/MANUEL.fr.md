@@ -269,9 +269,9 @@ Voir [Les trois styles](#les-trois-styles).
 
 ## Hôtes et systèmes compatibles
 
-Relief est un plugin CLAP et VST3 pour Linux x86-64, avec X11 ou XWayland et OpenGL. **Il n'a encore
-été essayé dans aucun hôte.** Il devrait se charger dans tout hôte qui accepte l'un des deux
-formats : Bitwig Studio, Reaper, Ardour, Qtractor, Zrythm, Renoise, Tracktion Waveform. Voir le
+Relief est un plugin CLAP et VST3 pour Linux x86-64, avec X11 ou XWayland et OpenGL. **Il n'a été
+essayé que dans Bitwig Studio, en CLAP.** Il devrait se charger dans tout hôte qui accepte l'un des
+deux formats : Reaper, Ardour, Qtractor, Zrythm, Renoise, Tracktion Waveform. Voir le
 [README](https://github.com/r3dlight/relief/blob/main/README.fr.md#compatibilité) pour le détail.
 
 Le plugin ne demande rien de particulier à l'hôte. Il se sert du tempo, si l'hôte en donne un, pour
@@ -279,7 +279,8 @@ le relâchement au tempo, et il annonce son retard quand l'anticipation est util
 
 ## Limites connues
 
-- Rien n'a été essayé dans un hôte, ni écouté sur de la vraie musique.
+- Il n'a été écouté que dans Bitwig Studio, sur de la voix, du piano et de la guitare. Les réglages
+  que choisissent les buts restent à affiner : prenez-les comme point de départ.
 - L'anticipation est un simple retard du son : le gain commence à descendre avant le pic, mais rien
   ne garantit qu'il soit arrivé à temps. Ce n'est pas un limiteur de crête exact.
 - Pas de suréchantillonnage : une attaque très courte avec beaucoup de réduction peut créer du

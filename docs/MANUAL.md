@@ -265,9 +265,9 @@ See [The three styles](#the-three-styles).
 
 ## Compatible hosts and systems
 
-Relief is a CLAP and VST3 plugin for Linux x86-64, with X11 or XWayland and OpenGL. **It has not
-been tried in any host yet.** It should load in any host that accepts one of the two formats:
-Bitwig Studio, Reaper, Ardour, Qtractor, Zrythm, Renoise, Tracktion Waveform. See the
+Relief is a CLAP and VST3 plugin for Linux x86-64, with X11 or XWayland and OpenGL. **It has only
+been tried in Bitwig Studio, as a CLAP plugin.** It should load in any host that accepts one of the
+two formats: Reaper, Ardour, Qtractor, Zrythm, Renoise, Tracktion Waveform. See the
 [README](https://github.com/r3dlight/relief#compatibility) for the details.
 
 The plugin needs nothing special from the host. It uses the tempo, if the host gives one, for the
@@ -275,7 +275,8 @@ release at tempo, and it reports its delay when the look-ahead is used.
 
 ## Known limitations
 
-- Nothing has been tried in a host, nor listened to on real music.
+- It has only been listened to in Bitwig Studio, on voice, piano and guitar. The settings the goals
+  choose still need refining: take them as a starting point.
 - The look-ahead is a plain delay of the sound: the gain starts going down before the peak, but
   nothing guarantees it has arrived in time. This is not an exact peak limiter.
 - No oversampling: a very short attack with a lot of reduction can alias.
