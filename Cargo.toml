@@ -1,6 +1,6 @@
 [package]
 name = "relief"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.88"
 description = "Compressor that shows the waveform going in, the one coming out and the gain it takes off"
