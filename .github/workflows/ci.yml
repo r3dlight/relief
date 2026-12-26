@@ -154,7 +154,7 @@ jobs:
           name="Relief-$version-windows-x86_64"
           mkdir -p "dist/$name/manual"
           cp -R target/bundled/Relief.clap target/bundled/Relief.vst3 "dist/$name/"
-          cp LICENSE README.md README.fr.md "dist/$name/"
+          cp LICENSE README.md README.fr.md packaging/install.bat "dist/$name/"
           cp docs/html/*.html "dist/$name/manual/"
           cd dist
           7z a -bd "$name.zip" "$name"
@@ -208,7 +208,10 @@ jobs:
 
           ### Windows x86-64
 
-          Unzip the \`windows-x86_64\` archive, then copy \`Relief.clap\` to
+          Unzip the \`windows-x86_64\` archive and double-click \`install.bat\` in it: it copies
+          the CLAP plugin to \`%LOCALAPPDATA%\\Programs\\Common\\CLAP\`, the folder of the
+          current user, without administrator rights. For a host that only supports VST3, run
+          \`install.bat vst3\` from a command prompt instead. Or copy \`Relief.clap\` by hand to
           \`C:\\Program Files\\Common Files\\CLAP\`, or the \`Relief.vst3\` folder to
           \`C:\\Program Files\\Common Files\\VST3\`.
 

@@ -139,7 +139,11 @@ The script copies the CLAP plugin to `~/.clap`. For a host that only supports VS
 removes both. Then rescan the plugins in the host. The plugin needs X11 or XWayland, and OpenGL.
 
 Releases after 0.1.0 also carry a zip archive for Windows x86-64, with both plugins and the
-manuals. Copy `Relief.clap` to `C:\Program Files\Common Files\CLAP`, or the `Relief.vst3` folder to
+manuals. From the next release on it also holds `install.bat`: double-clicking it copies the CLAP
+plugin to `%LOCALAPPDATA%\Programs\Common\CLAP`, the folder of the current user, without
+administrator rights (`install.bat vst3` for the VST3 plugin, `install.bat uninstall` to remove
+both). That script has never been run on a Windows machine. By hand: copy `Relief.clap` to
+`C:\Program Files\Common Files\CLAP`, or the `Relief.vst3` folder to
 `C:\Program Files\Common Files\VST3`: only one of the two formats.
 
 The rest of this section is about building from source.

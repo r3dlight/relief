@@ -145,7 +145,11 @@ retire les deux. Relancer ensuite la recherche des plugins dans l'hôte. Le plug
 ou XWayland, et d'OpenGL.
 
 Les releases après la 0.1.0 contiennent aussi une archive zip pour Windows x86-64, avec les deux
-plugins et les manuels. Copier `Relief.clap` dans `C:\Program Files\Common Files\CLAP`, ou le
+plugins et les manuels. À partir de la prochaine release elle contient aussi `install.bat` : un
+double-clic copie le plugin CLAP dans `%LOCALAPPDATA%\Programs\Common\CLAP`, le dossier de
+l'utilisateur courant, sans droits d'administrateur (`install.bat vst3` pour le plugin VST3,
+`install.bat uninstall` pour retirer les deux). Ce script n'a jamais été exécuté sur une machine
+Windows. À la main : copier `Relief.clap` dans `C:\Program Files\Common Files\CLAP`, ou le
 dossier `Relief.vst3` dans `C:\Program Files\Common Files\VST3` : un seul des deux formats.
 
 La suite de cette section concerne la compilation depuis les sources.
