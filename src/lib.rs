@@ -540,7 +540,11 @@ impl Vst3Plugin for Relief {
     const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[Vst3SubCategory::Fx, Vst3SubCategory::Dynamics];
 }
 
+// Left out when the crate is used as a library by a program that holds several plugins: each
+// would otherwise define the same entry points.
+#[cfg(feature = "export")]
 nih_export_clap!(Relief);
+#[cfg(feature = "export")]
 nih_export_vst3!(Relief);
 
 #[cfg(test)]
