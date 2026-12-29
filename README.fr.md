@@ -363,9 +363,8 @@ La documentation tient dans des fichiers à garder synchronisés : `README.md` e
 
 ### À faire
 
-- Écouter les dix buts sur de vraies pistes et affiner leurs réglages : ils suivent la grille des
-  pics et des creux et passent leurs tests sur des sons de synthèse, mais n'ont pas été jugés à
-  l'oreille.
+- Affiner les réglages des dix buts sur davantage de vraies pistes : ils suivent la grille des
+  pics et des creux et passent leurs tests sur des sons de synthèse.
 - Essayer le plugin VST3, et le plugin dans d'autres hôtes que Bitwig Studio.
 - Une comparaison à volume égal, une anticipation exacte, du suréchantillonnage, des traits de
   mesure sur l'onde au tempo de l'hôte, une entrée de détection externe.

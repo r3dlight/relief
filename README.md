@@ -348,8 +348,8 @@ The documentation lives in files that must be kept in sync: `README.md` and `doc
 
 ### To do
 
-- Listen to the ten goals on real tracks and refine their settings: they follow the grid of peaks
-  and valleys and pass their tests on synthetic sounds, but have not been judged by ear.
+- Refine the settings of the ten goals on more real tracks: they follow the grid of peaks and
+  valleys and pass their tests on synthetic sounds.
 - Try the VST3 build, and the plugin in hosts other than Bitwig Studio.
 - A comparison at matched loudness, an exact look-ahead, oversampling, bar lines on the wave at the
   tempo of the host, an external detector input.
